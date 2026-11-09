@@ -271,16 +271,27 @@ export const resolveDispute = onCall({secrets}, async (req) => {
     return order;
   });
 
+  let refundedEarlier = false;
   try {
+    // Razorpay is the source of truth: a refund whose response was lost (timeout) still counts.
+    const payment = order.refundId ? null :
+      await rzp<RazorpayPayment & {amount_refunded?: number}>("GET", `/v1/payments/${order.paymentId}`);
+    const refundedAtRazorpay = (payment?.amount_refunded ?? 0) > 0;
     if (shouldRefund) {
       if (!order.refundId) {
-        // A refund that timed out may still have gone through; don't ask Razorpay twice.
-        const payment = await rzp<RazorpayPayment & {amount_refunded?: number}>("GET", `/v1/payments/${order.paymentId}`);
-        const refundId = (payment.amount_refunded ?? 0) >= payment.amount ?
+        // Don't ask Razorpay to refund twice.
+        const refundId = payment && (payment.amount_refunded ?? 0) >= payment.amount ?
           `already-refunded:${order.paymentId}` : (await refund(order.paymentId)).id;
         await ref.update({refundId});
       }
       await ref.update({status: OrderStatus.REFUNDED, payoutStatus: PayoutStatus.REFUNDED});
+    } else if (refundedAtRazorpay) {
+      // The buyer already has money back, so the seller can't be paid. Record the refund.
+      refundedEarlier = true;
+      await ref.update({
+        refundId: `already-refunded:${order.paymentId}`,
+        status: OrderStatus.REFUNDED, payoutStatus: PayoutStatus.REFUNDED,
+      });
     } else {
       await ref.update({status: OrderStatus.RELEASED});
     }
@@ -290,8 +301,11 @@ export const resolveDispute = onCall({secrets}, async (req) => {
       .catch((err) => logger.error("Couldn't reopen dispute", {orderId, error: String(err)}));
     throw e;
   }
-  if (!shouldRefund) await payoutToSeller(orderId);
+  if (!shouldRefund && !refundedEarlier) await payoutToSeller(orderId);
   await db.collection("disputes").doc(orderId)
     .set({status: "RESOLVED", resolvedAt: FieldValue.serverTimestamp()}, {merge: true});
+  if (refundedEarlier) {
+    throw new HttpsError("failed-precondition", "The buyer was already refunded, so the seller can't be paid");
+  }
   return {};
 });

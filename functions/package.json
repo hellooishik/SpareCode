@@ -12,7 +12,11 @@
     "deploy": "firebase deploy --only functions",
     "seed": "npm run build && node lib/scripts/seed-brands.js",
     "make-admin": "npm run build && node lib/scripts/make-admin.js",
-    "seed-demo": "npm run build && node lib/scripts/seed-demo.js"
+    "seed-demo": "npm run build && node lib/scripts/seed-demo.js",
+    "test:rules": "vitest run test/rules",
+    "test:functions": "vitest run test/functions",
+    "test:all": "vitest run",
+    "test": "cd .. && firebase emulators:exec --only firestore,storage --project demo-sparecode \"npm --prefix functions run test:all\""
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.1.0",
@@ -20,7 +24,10 @@
     "firebase-functions": "^7.4.0"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@types/node": "^22.20.5",
-    "typescript": "^5.9.3"
+    "firebase": "^12.19.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
   }
 }

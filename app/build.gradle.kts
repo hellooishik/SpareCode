@@ -55,6 +55,11 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        // Firebase's exception Code enums touch android.util.SparseArray in their static init;
+        // JVM unit tests need the android.jar stubs to return defaults instead of throwing.
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {

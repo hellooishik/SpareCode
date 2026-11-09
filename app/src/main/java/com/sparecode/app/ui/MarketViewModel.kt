@@ -161,17 +161,7 @@ class MarketViewModel(
         )
 
     /** Validates the details the seller typed, before any network call. Returns an error or null. */
-    fun validateDraft(draft: CouponDraft): String? = when {
-        draft.brandId == null -> "Choose a brand"
-        draft.title.isBlank() -> "Describe the offer"
-        draft.code.isBlank() -> "Enter the coupon code"
-        (draft.price.toLongOrNull() ?: 0) <= 0 -> "Enter a valid price"
-        draft.expiresAt?.after(Date()) != true -> "Pick a future expiry date"
-        // Matches the server's createListing rule.
-        (draft.expiresAt?.time ?: 0) < System.currentTimeMillis() + TimeUnit.HOURS.toMillis(72) ->
-            "Coupon must be valid for at least 3 more days"
-        else -> null
-    }
+    fun validateDraft(draft: CouponDraft): String? = validateCouponDraft(draft)
 
     /** Runs the server checker. Errors come back as a failed result rather than throwing. */
     suspend fun checkCoupon(draft: CouponDraft): Result<CouponCheckResult> = runCatching {
@@ -301,16 +291,7 @@ class MarketViewModel(
     /** A single document. Missing, or not ours to read (rules deny reads of missing docs), is NotFound. */
     private fun <T : Any> retryable(source: () -> Flow<T?>): Flow<UiState<T>> {
         val retries = MutableStateFlow(0)
-        return retries.flatMapLatest {
-            source().map<T?, UiState<T>> { if (it == null) UiState.NotFound else UiState.Data(it) }
-                .onStart { emit(UiState.Loading) }
-                .catch { e ->
-                    emit(
-                        if (e is FirebaseFirestoreException && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) UiState.NotFound
-                        else UiState.Error(friendly(e)) { retries.value++ },
-                    )
-                }
-        }
+        return retries.flatMapLatest { source().asUiState { retries.value++ } }
     }
 
     private fun action(
@@ -330,23 +311,53 @@ class MarketViewModel(
         }
     }
 
-    private fun isTransient(e: Throwable) = e is FirebaseFunctionsException && e.code in setOf(
-        FirebaseFunctionsException.Code.UNAVAILABLE, FirebaseFunctionsException.Code.DEADLINE_EXCEEDED,
-        FirebaseFunctionsException.Code.INTERNAL, FirebaseFunctionsException.Code.UNKNOWN,
-    ) || e is java.io.IOException
+    private fun isTransient(e: Throwable) = isTransientError(e)
 
-    private fun friendly(e: Throwable) = when {
-        e is FirebaseFunctionsException && e.code == FirebaseFunctionsException.Code.UNAVAILABLE ||
-            e is FirebaseFirestoreException && e.code == FirebaseFirestoreException.Code.UNAVAILABLE ->
-            "You're offline. Check your connection and try again"
-        // Rate limited by the server (e.g. startCheckout, createListing).
-        e is FirebaseFunctionsException && e.code == FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED ->
-            "Too many attempts. Please try again in a while."
-        // The function itself isn't deployed yet. A deployed function's own not-found
-        // ("Listing not found", "Unknown brand") carries a real message, so show that instead.
-        e is FirebaseFunctionsException && (e.code == FirebaseFunctionsException.Code.UNIMPLEMENTED ||
-            e.code == FirebaseFunctionsException.Code.NOT_FOUND && e.message.isNullOrBlank() || e.message == "NOT_FOUND") ->
-            "Payments are being set up and will be available soon"
-        else -> e.message ?: "Something went wrong"
-    }
+    private fun friendly(e: Throwable) = friendlyMessage(e)
+}
+
+// Pure helpers below are top level so JVM unit tests can reach them (app/src/test).
+
+/** Validates the details the seller typed, before any network call. Returns an error or null. */
+fun validateCouponDraft(draft: CouponDraft, now: Long = System.currentTimeMillis()): String? = when {
+    draft.brandId == null -> "Choose a brand"
+    draft.title.isBlank() -> "Describe the offer"
+    draft.code.isBlank() -> "Enter the coupon code"
+    (draft.price.toLongOrNull() ?: 0) <= 0 -> "Enter a valid price"
+    draft.expiresAt?.after(Date(now)) != true -> "Pick a future expiry date"
+    // Matches the server's createListing rule.
+    (draft.expiresAt?.time ?: 0) < now + TimeUnit.HOURS.toMillis(72) ->
+        "Coupon must be valid for at least 3 more days"
+    else -> null
+}
+
+/** One document as UI state. Missing, or not ours to read (rules deny reads of missing docs), is NotFound. */
+internal fun <T : Any> Flow<T?>.asUiState(retry: () -> Unit): Flow<UiState<T>> =
+    map<T?, UiState<T>> { if (it == null) UiState.NotFound else UiState.Data(it) }
+        .onStart { emit(UiState.Loading) }
+        .catch { e ->
+            emit(
+                if (e is FirebaseFirestoreException && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) UiState.NotFound
+                else UiState.Error(friendlyMessage(e), retry),
+            )
+        }
+
+internal fun isTransientError(e: Throwable) = e is FirebaseFunctionsException && e.code in setOf(
+    FirebaseFunctionsException.Code.UNAVAILABLE, FirebaseFunctionsException.Code.DEADLINE_EXCEEDED,
+    FirebaseFunctionsException.Code.INTERNAL, FirebaseFunctionsException.Code.UNKNOWN,
+) || e is java.io.IOException
+
+internal fun friendlyMessage(e: Throwable) = when {
+    e is FirebaseFunctionsException && e.code == FirebaseFunctionsException.Code.UNAVAILABLE ||
+        e is FirebaseFirestoreException && e.code == FirebaseFirestoreException.Code.UNAVAILABLE ->
+        "You're offline. Check your connection and try again"
+    // Rate limited by the server (e.g. startCheckout, createListing).
+    e is FirebaseFunctionsException && e.code == FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED ->
+        "Too many attempts. Please try again in a while."
+    // The function itself isn't deployed yet. A deployed function's own not-found
+    // ("Listing not found", "Unknown brand") carries a real message, so show that instead.
+    e is FirebaseFunctionsException && (e.code == FirebaseFunctionsException.Code.UNIMPLEMENTED ||
+        e.code == FirebaseFunctionsException.Code.NOT_FOUND && e.message.isNullOrBlank() || e.message == "NOT_FOUND") ->
+        "Payments are being set up and will be available soon"
+    else -> e.message ?: "Something went wrong"
 }

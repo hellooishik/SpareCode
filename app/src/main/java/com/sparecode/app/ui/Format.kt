@@ -26,9 +26,10 @@ fun formatDateTime(time: Timestamp): String =
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(time.toDate())
 
 fun expiryLabel(expiresAt: Timestamp): String {
-    val days = TimeUnit.MILLISECONDS.toDays(expiresAt.toDate().time - Date().time)
+    val left = expiresAt.toDate().time - Date().time
+    val days = TimeUnit.MILLISECONDS.toDays(left)
     return when {
-        days < 0 -> "Expired"
+        left <= 0 -> "Expired"
         days == 0L -> "Expires today"
         days == 1L -> "Expires tomorrow"
         else -> "Expires in $days days"
