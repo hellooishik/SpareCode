@@ -11,8 +11,8 @@ async function giverName(uid: string, tokenName: unknown): Promise<string> {
 }
 
 /**
- * Hands a bought coupon to someone else by email. If they already have an account it moves now;
- * otherwise it waits until they sign up and call claimGifts, and the giver keeps it meanwhile.
+ * Hands a bought coupon to someone else by email. If they already have an account with that email
+ * verified it moves now; otherwise it waits until they sign up and call claimGifts, and the giver keeps it meanwhile.
  */
 export const giftOrder = onCall(async (req) => {
   const uid = requireAuth(req);
@@ -23,7 +23,9 @@ export const giftOrder = onCall(async (req) => {
     throw new HttpsError("invalid-argument", "You can't gift a coupon to yourself");
   }
   const fromName = await giverName(uid, req.auth?.token.name);
-  const recipient = await getAuth().getUserByEmail(email).catch(() => null);
+  // Only a verified owner of the email gets it straight away; anyone else must verify and claim.
+  const found = await getAuth().getUserByEmail(email).catch(() => null);
+  const recipient = found?.emailVerified ? found : null;
   const orderRef = orders.doc(orderId);
   const giftRef = gifts.doc();
 

@@ -16,9 +16,16 @@ export const RAZORPAYX_ACCOUNT_NUMBER = defineString("RAZORPAYX_ACCOUNT_NUMBER")
 
 export const HOLD_MS = 48 * 60 * 60 * 1000;
 export const RESERVATION_MS = 10 * 60 * 1000;
+/** Listings must outlive the payout hold, so a buyer can still dispute a dead code. */
+export const MIN_LISTING_EXPIRY_MS = 72 * 60 * 60 * 1000;
+/** Checkout refuses coupons that would expire before the hold ends (plus an hour of slack). */
+export const CHECKOUT_MIN_EXPIRY_MS = HOLD_MS + 60 * 60 * 1000;
+export const MAX_PAYOUT_ATTEMPTS = 5;
 
 export const ListingStatus = {ACTIVE: "ACTIVE", RESERVED: "RESERVED", SOLD: "SOLD", REMOVED: "REMOVED"} as const;
-export const OrderStatus = {HELD: "HELD", RELEASED: "RELEASED", DISPUTED: "DISPUTED", REFUNDED: "REFUNDED"} as const;
+export const OrderStatus = {
+  HELD: "HELD", RELEASED: "RELEASED", DISPUTED: "DISPUTED", RESOLVING: "RESOLVING", REFUNDED: "REFUNDED",
+} as const;
 export const PayoutStatus = {
   HELD: "held", AWAITING_UPI: "awaiting_upi", PROCESSING: "processing", PAID: "paid", FAILED: "failed", REFUNDED: "refunded",
 } as const;
@@ -34,11 +41,7 @@ export const orders = db.collection("orders");
 export const brands = db.collection("brands");
 export const users = db.collection("users");
 
-/** Where a seller (or brand) is paid: a UPI ID registered as a RazorpayX fund account. */
-/**
- * Where a payee is paid. The app may save method/upiId/name/status ("unverified") itself;
- * the Razorpay ids are only ever written here, on the server.
- */
+/** Where a seller (or brand) is paid: a UPI ID registered as a RazorpayX fund account by registerPayoutUpi. */
 export interface Payout {
   method: "upi";
   upiId: string;
@@ -101,6 +104,9 @@ export interface Order {
   razorpayOrderId: string;
   payoutStatus: string;
   payoutId: string | null;
+  /** Payout attempts whose idempotency key is used up (failed for sure). The next key is `${orderId}-${n + 1}`. */
+  payoutAttempts?: number;
+  refundId?: string | null;
   disputeReason: string | null;
   createdAt: Timestamp;
   releaseAt: Timestamp;
@@ -125,6 +131,19 @@ export function requireAdmin(req: CallableRequest): string {
   const uid = requireAuth(req);
   if (req.auth?.token.admin !== true) throw new HttpsError("permission-denied", "Admins only");
   return uid;
+}
+
+/** Fixed-window per-user rate limit, stored at users/{uid}/meta/{name}. */
+export async function rateLimit(uid: string, name: string, perHour: number, message: string) {
+  const limitRef = users.doc(uid).collection("meta").doc(name);
+  await db.runTransaction(async (tx) => {
+    const now = Date.now();
+    const data = (await tx.get(limitRef)).data();
+    const windowStart = data?.windowStart?.toMillis?.() ?? 0;
+    const count = now - windowStart < 60 * 60 * 1000 ? (data?.count ?? 0) : 0;
+    if (count >= perHour) throw new HttpsError("resource-exhausted", message);
+    tx.set(limitRef, {count: count + 1, windowStart: count === 0 ? Timestamp.fromMillis(now) : data?.windowStart});
+  });
 }
 
 export function text(value: unknown, field: string, min = 1, max = 500): string {

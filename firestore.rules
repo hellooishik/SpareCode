@@ -7,18 +7,6 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function uid() { return request.auth.uid; }
     function orderPath(id) { return /databases/$(db)/documents/orders/$(id); }
-    // A UPI ID saved from the app. It always starts "unverified", and the Razorpay ids
-    // (written only by the server) can't be changed from the app.
-    function appPayout(next, prev) {
-      return next.keys().hasOnly(['method', 'upiId', 'name', 'status', 'updatedAt', 'contactId', 'fundAccountId', 'fundAccountUpi'])
-        && next.method == 'upi'
-        && next.upiId is string && next.upiId.matches('^[a-z0-9._-]{2,256}@[a-z]{2,64}$')
-        && next.status == 'unverified'
-        && (next.get('name', null) == null || (next.name is string && next.name.size() <= 120))
-        && next.get('contactId', null) == prev.get('contactId', null)
-        && next.get('fundAccountId', null) == prev.get('fundAccountId', null)
-        && next.get('fundAccountUpi', null) == prev.get('fundAccountUpi', null);
-    }
     function text(value, min, max) { return value is string && value.size() >= min && value.size() <= max; }
 
     function profileOnly(data) {
@@ -42,11 +30,8 @@ service cloud.firestore {
     }
 
     match /brands/{id} {
+      // Server-only writes. Brand admins set the UPI ID via registerPayoutUpi({brandId}).
       allow read: if signedIn();
-      // Brand admins can set the brand's UPI ID; everything else is server-only.
-      allow update: if signedIn() && uid() in resource.data.adminUids
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['payout'])
-        && appPayout(request.resource.data.payout, resource.data.get('payout', {}));
     }
 
     // Profile fields only. payout (UPI ID) is written by registerPayoutUpi.
@@ -54,11 +39,9 @@ service cloud.firestore {
       allow read: if signedIn() && uid() == userId;
       allow create: if signedIn() && uid() == userId && profileOnly(request.resource.data);
       allow update: if signedIn() && uid() == userId
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'email', 'phone', 'photoUrl', 'createdAt', 'payout'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'email', 'phone', 'photoUrl', 'createdAt'])
         && request.resource.data.name is string && request.resource.data.name.size() <= 100
-        && text(request.resource.data.get('phone', ''), 0, 20)
-        && (!('payout' in request.resource.data.diff(resource.data).affectedKeys())
-          || appPayout(request.resource.data.payout, resource.data.get('payout', {})));
+        && text(request.resource.data.get('phone', ''), 0, 20);
     }
 
     match /brandApplications/{id} {

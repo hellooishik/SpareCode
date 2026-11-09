@@ -2,19 +2,24 @@ import {logger} from "firebase-functions";
 import {FieldValue, Timestamp} from "firebase-admin/firestore";
 import {HttpsError, onCall, onRequest} from "firebase-functions/v2/https";
 import {
-  HOLD_MS, Listing, ListingStatus, Order, OrderStatus, PLATFORM_FEE_PERCENT, PayoutStatus, RAZORPAY_KEY_ID,
-  RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, RESERVATION_MS, db, listings, orders, requireAdmin, requireAuth, text,
-  users,
+  CHECKOUT_MIN_EXPIRY_MS, HOLD_MS, Listing, ListingStatus, Order, OrderStatus, PLATFORM_FEE_PERCENT, PayoutStatus,
+  RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, RESERVATION_MS, db, listings, orders, rateLimit,
+  requireAdmin, requireAuth, text, users,
 } from "./common";
 import {payoutToSeller, releaseOrder} from "./payouts";
 import {RazorpayPayment, hmacHex, paise, rzp, safeEqual} from "./razorpay";
 
 const secrets = [RAZORPAY_KEY_SECRET];
+const CHECKOUTS_PER_HOUR = 20;
+const MAX_ACTIVE_RESERVATIONS = 3;
 
 function assertBuyable(listing: Listing | undefined, buyerId: string, now: number): asserts listing is Listing {
   if (!listing) throw new HttpsError("not-found", "This coupon no longer exists");
   if (listing.sellerId === buyerId) throw new HttpsError("failed-precondition", "You can't buy your own coupon");
   if (listing.expiresAt.toMillis() <= now) throw new HttpsError("failed-precondition", "This coupon has expired");
+  if (listing.expiresAt.toMillis() < now + CHECKOUT_MIN_EXPIRY_MS) {
+    throw new HttpsError("failed-precondition", "This coupon expires too soon to buy safely");
+  }
   if (listing.status === ListingStatus.RESERVED && listing.reservedBy !== buyerId &&
     (listing.reservedUntil?.toMillis() ?? 0) > now) {
     throw new HttpsError("failed-precondition", "Someone else is checking out this coupon. Try again in a few minutes");
@@ -24,12 +29,40 @@ function assertBuyable(listing: Listing | undefined, buyerId: string, now: numbe
   }
 }
 
+function assertSellerActive(seller: FirebaseFirestore.DocumentData | undefined) {
+  if (seller?.deleting === true) throw new HttpsError("failed-precondition", "This coupon is no longer available");
+}
+
 export const startCheckout = onCall({secrets}, async (req) => {
   const uid = requireAuth(req);
   const listingId = text(req.data?.listingId, "listingId", 1, 128);
+  await rateLimit(uid, "checkoutLimits", CHECKOUTS_PER_HOUR, "Too many checkouts. Try again in an hour");
   const ref = listings.doc(listingId);
   const listing = (await ref.get()).data() as Listing | undefined;
-  assertBuyable(listing, uid, Date.now());
+  const now = Date.now();
+  assertBuyable(listing, uid, now);
+  const user = (await users.doc(uid).get()).data();
+  const checkout = (razorpayOrderId: string) => ({
+    razorpayOrderId,
+    amount: paise(listing.price),
+    currency: "INR",
+    keyId: RAZORPAY_KEY_ID.value(),
+    title: listing.title,
+    brandName: listing.brandName,
+    buyerEmail: req.auth?.token.email ?? user?.email ?? "",
+    buyerName: user?.name ?? req.auth?.token.name ?? "",
+  });
+
+  // Already holding this one: reuse the order rather than extending the hold.
+  if (listing.status === ListingStatus.RESERVED && listing.reservedBy === uid && listing.razorpayOrderId &&
+    (listing.reservedUntil?.toMillis() ?? 0) > now) {
+    return checkout(listing.razorpayOrderId);
+  }
+  const held = await listings.where("reservedBy", "==", uid).where("status", "==", ListingStatus.RESERVED).get();
+  const live = held.docs.filter((d) => d.id !== listingId && (d.data().reservedUntil?.toMillis() ?? 0) > now);
+  if (live.length >= MAX_ACTIVE_RESERVATIONS) {
+    throw new HttpsError("resource-exhausted", "Finish or wait out your other checkouts first");
+  }
 
   const order = await rzp<{id: string; amount: number; currency: string}>("POST", "/v1/orders", {
     amount: paise(listing.price),
@@ -40,6 +73,8 @@ export const startCheckout = onCall({secrets}, async (req) => {
   await db.runTransaction(async (tx) => {
     const fresh = (await tx.get(ref)).data() as Listing | undefined;
     assertBuyable(fresh, uid, Date.now());
+    // Read the seller in the transaction so it serialises with deleteAccount.
+    assertSellerActive((await tx.get(users.doc(fresh.sellerId))).data());
     tx.update(ref, {
       status: ListingStatus.RESERVED,
       reservedBy: uid,
@@ -47,21 +82,11 @@ export const startCheckout = onCall({secrets}, async (req) => {
       razorpayOrderId: order.id,
     });
   });
-  const user = (await users.doc(uid).get()).data();
-  return {
-    razorpayOrderId: order.id,
-    amount: order.amount,
-    currency: order.currency,
-    keyId: RAZORPAY_KEY_ID.value(),
-    title: listing.title,
-    brandName: listing.brandName,
-    buyerEmail: req.auth?.token.email ?? user?.email ?? "",
-    buyerName: user?.name ?? req.auth?.token.name ?? "",
-  };
+  return {...checkout(order.id), amount: order.amount, currency: order.currency};
 });
 
 async function refund(paymentId: string) {
-  return rzp("POST", `/v1/payments/${paymentId}/refund`, {});
+  return rzp<{id: string}>("POST", `/v1/payments/${paymentId}/refund`, {});
 }
 
 /**
@@ -156,7 +181,16 @@ export const razorpayWebhook = onRequest({secrets: [RAZORPAY_KEY_SECRET, RAZORPA
     ["payout.failed", "payout.rejected", "payout.reversed"].includes(event ?? "") ? PayoutStatus.FAILED : null;
   if (payoutResult && payout?.reference_id) {
     const ref = orders.doc(payout.reference_id);
-    if ((await ref.get()).exists) await ref.update({payoutStatus: payoutResult, payoutId: payout.id});
+    await db.runTransaction(async (tx) => {
+      const order = (await tx.get(ref)).data() as Order | undefined;
+      if (!order || (order.payoutId && order.payoutId !== payout.id)) return; // an older attempt
+      // A repeat of a failure already recorded.
+      if (!order.payoutId && payoutResult === PayoutStatus.FAILED && order.payoutStatus === PayoutStatus.FAILED) return;
+      tx.update(ref, payoutResult === PayoutStatus.PAID ? {payoutStatus: payoutResult, payoutId: payout.id} : {
+        // That attempt's idempotency key is spent; the scheduled job retries with the next one.
+        payoutStatus: payoutResult, payoutId: null, payoutAttempts: (order.payoutAttempts ?? 0) + 1,
+      });
+    });
   }
   if ((event === "payment.captured" || event === "order.paid") && payment?.order_id) {
     const rzpOrder = await rzp<{notes?: Record<string, string>}>("GET", `/v1/orders/${payment.order_id}`);
@@ -218,17 +252,32 @@ export const resolveDispute = onCall({secrets}, async (req) => {
   const orderId = text(req.data?.orderId, "orderId", 1, 128);
   const shouldRefund = req.data?.refund === true;
   const ref = orders.doc(orderId);
-  const order = (await ref.get()).data() as Order | undefined;
-  if (!order) throw new HttpsError("not-found", "Order not found");
-  if (order.status !== OrderStatus.DISPUTED) throw new HttpsError("failed-precondition", "Order is not disputed");
+  // Claim the dispute so two admins (or a double tap) can't both move money.
+  const order = await db.runTransaction(async (tx) => {
+    const order = (await tx.get(ref)).data() as Order | undefined;
+    if (!order) throw new HttpsError("not-found", "Order not found");
+    if (order.status !== OrderStatus.DISPUTED) throw new HttpsError("failed-precondition", "Order is not disputed");
+    tx.update(ref, {status: OrderStatus.RESOLVING});
+    return order;
+  });
 
-  if (shouldRefund) {
-    await refund(order.paymentId);
-    await ref.update({status: OrderStatus.REFUNDED, payoutStatus: PayoutStatus.REFUNDED});
-  } else {
-    await ref.update({status: OrderStatus.RELEASED});
-    await payoutToSeller(orderId);
+  try {
+    if (shouldRefund) {
+      if (!order.refundId) {
+        const res = await refund(order.paymentId);
+        await ref.update({refundId: res.id});
+      }
+      await ref.update({status: OrderStatus.REFUNDED, payoutStatus: PayoutStatus.REFUNDED});
+    } else {
+      await ref.update({status: OrderStatus.RELEASED});
+    }
+  } catch (e) {
+    // Hand it back so it can be retried.
+    await ref.update({status: OrderStatus.DISPUTED})
+      .catch((err) => logger.error("Couldn't reopen dispute", {orderId, error: String(err)}));
+    throw e;
   }
+  if (!shouldRefund) await payoutToSeller(orderId);
   await db.collection("disputes").doc(orderId)
     .set({status: "RESOLVED", resolvedAt: FieldValue.serverTimestamp()}, {merge: true});
   return {};

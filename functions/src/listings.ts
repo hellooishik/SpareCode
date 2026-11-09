@@ -3,13 +3,33 @@ import {logger} from "firebase-functions";
 import {FieldValue, Timestamp} from "firebase-admin/firestore";
 import {HttpsError, onCall} from "firebase-functions/v2/https";
 import {
-  BRAND_API_KEYS, Brand, Categories, Listing, ListingStatus, brands, codeHashes, db, listingSecrets, listings,
-  demoCodes, optionalText, requireAuth, text, users,
+  BRAND_API_KEYS, Brand, Categories, Listing, ListingStatus, MIN_LISTING_EXPIRY_MS, brands, codeHashes, db,
+  listingSecrets, listings, demoCodes, optionalText, rateLimit, requireAuth, text, users,
 } from "./common";
 
 const MAX_EXPIRY_MS = 2 * 365 * 24 * 60 * 60 * 1000;
-const MIN_EXPIRY_MS = 60 * 60 * 1000;
 const CHECKS_PER_HOUR = 30;
+const VERIFIER_MAX_BYTES = 64 * 1024;
+const EXPIRY_MESSAGE = "The coupon must be valid for at least another 3 days";
+
+/** Reads at most [max] bytes of the body; anything bigger is rejected. */
+async function cappedText(res: Response, max: number): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      throw new Error("Verifier response too large");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
 export function codeHashId(brandId: string, code: string): string {
   const normalized = code.replace(/\s+/g, "").toUpperCase();
@@ -22,15 +42,17 @@ async function verifyCode(brandId: string, brand: Brand, code: string): Promise<
   if (brand.verifier === "demo") return code.toUpperCase().includes("INVALID") ? "invalid" : "valid";
   if (brand.verifier !== "http" || !brand.verifierUrl) return "unknown";
   try {
+    if (new URL(brand.verifierUrl).protocol !== "https:") throw new Error("Verifier URL must be https");
     const keys = JSON.parse(BRAND_API_KEYS.value() || "{}") as Record<string, string>;
     const res = await fetch(brand.verifierUrl, {
       method: "POST",
       headers: {"Content-Type": "application/json", "Authorization": `Bearer ${keys[brandId] ?? ""}`},
       body: JSON.stringify({code}),
+      redirect: "error",
       signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) return "unknown";
-    const body = await res.json() as {valid?: unknown};
+    const body = JSON.parse(await cappedText(res, VERIFIER_MAX_BYTES)) as {valid?: unknown};
     return body.valid === true ? "valid" : body.valid === false ? "invalid" : "unknown";
   } catch (e) {
     logger.warn("Brand verifier failed", {brandId, error: String(e)});
@@ -66,14 +88,17 @@ export const createListing = onCall({secrets: [BRAND_API_KEYS]}, async (req) => 
   if (!Number.isInteger(price) || price < 1 || price > 100_000) {
     throw new HttpsError("invalid-argument", "Price must be between ₹1 and ₹1,00,000");
   }
-  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now() || expiresAt > Date.now() + MAX_EXPIRY_MS) {
+  if (!Number.isFinite(expiresAt) || expiresAt > Date.now() + MAX_EXPIRY_MS) {
     throw new HttpsError("invalid-argument", "Pick a valid future expiry date");
   }
+  if (expiresAt < Date.now() + MIN_LISTING_EXPIRY_MS) throw new HttpsError("invalid-argument", EXPIRY_MESSAGE);
   const proofPath = text(d.proofPath, "Coupon photo", 1, 300);
   if (!proofPath.startsWith(`proofs/${uid}/`)) throw new HttpsError("invalid-argument", "Upload a photo of your coupon");
   if (d.declaration !== true) {
     throw new HttpsError("invalid-argument", "Confirm the coupon is unused and genuine");
   }
+  // Same verifier as checkCoupon, so the same limit (own bucket).
+  await rateLimit(uid, "listLimits", CHECKS_PER_HOUR, "Too many listings. Try again in an hour");
 
   const brandRef = brands.doc(brandId);
   const userRef = users.doc(uid);
@@ -159,15 +184,7 @@ export const checkCoupon = onCall({secrets: [BRAND_API_KEYS]}, async (req) => {
   const expiresAt = Number(d.expiresAt);
 
   // Light per-user rate limit so the checker can't be used to probe codes.
-  const limitRef = users.doc(uid).collection("meta").doc("checkLimits");
-  await db.runTransaction(async (tx) => {
-    const now = Date.now();
-    const data = (await tx.get(limitRef)).data();
-    const windowStart = data?.windowStart?.toMillis?.() ?? 0;
-    const count = now - windowStart < 60 * 60 * 1000 ? (data?.count ?? 0) : 0;
-    if (count >= CHECKS_PER_HOUR) throw new HttpsError("resource-exhausted", "Too many checks. Try again in an hour");
-    tx.set(limitRef, {count: count + 1, windowStart: count === 0 ? Timestamp.fromMillis(now) : data?.windowStart});
-  });
+  await rateLimit(uid, "checkLimits", CHECKS_PER_HOUR, "Too many checks. Try again in an hour");
 
   const brand = (await brands.doc(brandId).get()).data() as Brand | undefined;
   if (!brand) throw new HttpsError("not-found", "Unknown brand");
@@ -178,10 +195,10 @@ export const checkCoupon = onCall({secrets: [BRAND_API_KEYS]}, async (req) => {
     id: "format", label: "Code format", status: formatOk ? "pass" : "fail",
     message: formatOk ? "Looks like a valid code" : "Codes are 3-64 characters with no spaces",
   });
-  const expiryOk = Number.isFinite(expiresAt) && expiresAt > Date.now() + MIN_EXPIRY_MS;
+  const expiryOk = Number.isFinite(expiresAt) && expiresAt >= Date.now() + MIN_LISTING_EXPIRY_MS;
   checks.push({
     id: "expiry", label: "Expiry date", status: expiryOk ? "pass" : "fail",
-    message: expiryOk ? "Still valid" : "The coupon must be valid for at least another hour",
+    message: expiryOk ? "Still valid" : EXPIRY_MESSAGE,
   });
   const duplicate = formatOk && (await codeHashes.doc(codeHashId(brandId, code)).get()).exists;
   checks.push({

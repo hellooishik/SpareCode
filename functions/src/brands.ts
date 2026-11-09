@@ -40,9 +40,12 @@ export const approveBrandApplication = onCall(async (req) => {
   if (approve) {
     brandId = slugify(app.brandName);
     const brandRef = brands.doc(brandId);
-    const existing = await brandRef.get();
+    // Never hand an existing brand to an applicant; that brand's admins must add people themselves.
+    if ((await brandRef.get()).exists) {
+      throw new HttpsError("already-exists", `A brand with the id "${brandId}" already exists. Reject this application or rename the brand first.`);
+    }
     const website = /^https?:\/\//.test(app.website) ? app.website : `https://${app.website}`;
-    await brandRef.set(existing.exists ? {adminUids: FieldValue.arrayUnion(app.uid)} : {
+    await brandRef.create({
       name: app.brandName,
       logoUrl: faviconFor(website),
       color: "",
@@ -52,7 +55,7 @@ export const approveBrandApplication = onCall(async (req) => {
       verifier: "none",
       verifierUrl: null,
       adminUids: [app.uid],
-    }, {merge: true});
+    });
   }
   await ref.update({status: approve ? "APPROVED" : "REJECTED", brandId, reviewedAt: FieldValue.serverTimestamp()});
   return {brandId};

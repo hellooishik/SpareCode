@@ -1,6 +1,8 @@
 import {Timestamp} from "firebase-admin/firestore";
 import {onSchedule} from "firebase-functions/v2/scheduler";
-import {ListingStatus, Order, OrderStatus, PayoutStatus, RAZORPAY_KEY_SECRET, db, listings, orders} from "./common";
+import {
+  ListingStatus, MAX_PAYOUT_ATTEMPTS, Order, OrderStatus, PayoutStatus, RAZORPAY_KEY_SECRET, db, listings, orders,
+} from "./common";
 import {payoutToSeller, releaseOrder} from "./payouts";
 
 export const releaseExpiredReservations = onSchedule("every 10 minutes", async () => {
@@ -32,4 +34,10 @@ export const settleHeldOrders = onSchedule({schedule: "every 60 minutes", secret
   // Sellers can add a UPI ID from the app at any time; pay whatever was waiting on one.
   const waiting = await orders.where("payoutStatus", "==", PayoutStatus.AWAITING_UPI).get();
   for (const doc of waiting.docs) await payoutToSeller(doc.id).catch(() => undefined);
+  // Retry failed payouts a few times; after that they need a look by hand.
+  const failed = await orders.where("payoutStatus", "==", PayoutStatus.FAILED).get();
+  for (const doc of failed.docs) {
+    if (((doc.data() as Order).payoutAttempts ?? 0) >= MAX_PAYOUT_ATTEMPTS) continue;
+    await payoutToSeller(doc.id).catch(() => undefined);
+  }
 });

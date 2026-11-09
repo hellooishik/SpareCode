@@ -55,9 +55,12 @@ export async function payoutToSeller(orderId: string) {
     await ref.update({payoutStatus: PayoutStatus.AWAITING_UPI});
     return;
   }
+  // The key only moves on once an attempt has definitely failed, so retrying after a timeout
+  // can't pay twice.
+  const attempt = (order.payoutAttempts ?? 0) + 1;
   try {
     const payout = await ensureFundAccount(payee, saved, "SpareCode seller");
-    const res = await rzp<{id: string}>("POST", "/v1/payouts", {
+    const res = await rzp<{id: string; status?: string}>("POST", "/v1/payouts", {
       account_number: RAZORPAYX_ACCOUNT_NUMBER.value(),
       fund_account_id: payout.fundAccountId,
       amount: paise(order.sellerAmount),
@@ -67,11 +70,15 @@ export async function payoutToSeller(orderId: string) {
       queue_if_low_balance: true,
       reference_id: orderId,
       narration: "SpareCode sale",
-    }, {"X-Payout-Idempotency": orderId});
+    }, {"X-Payout-Idempotency": `${orderId}-${attempt}`});
+    if (["failed", "rejected", "reversed"].includes(res.status ?? "")) {
+      throw new RazorpayError(400, {error: {description: `Payout ${res.id} ${res.status}`}});
+    }
     await ref.update({payoutId: res.id, payoutStatus: PayoutStatus.PROCESSING});
   } catch (e) {
-    logger.error("Payout failed", {orderId, error: String(e)});
-    await ref.update({payoutStatus: PayoutStatus.FAILED});
+    logger.error("Payout failed", {orderId, attempt, error: String(e)});
+    const definite = e instanceof RazorpayError && e.status >= 400 && e.status < 500;
+    await ref.update({payoutStatus: PayoutStatus.FAILED, payoutId: null, ...(definite ? {payoutAttempts: attempt} : {})});
   }
 }
 
