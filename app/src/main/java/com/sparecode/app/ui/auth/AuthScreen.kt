@@ -1,5 +1,9 @@
 package com.sparecode.app.ui.auth
 
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -107,7 +111,7 @@ fun AuthScreen(vm: AuthViewModel) {
                 )
                 Box(
                     Modifier.size(64.dp).graphicsLayer { scaleX = logoScale; scaleY = logoScale; alpha = (logoScale - 0.4f) / 0.6f }
-                        .background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp)),
+                        .background(Color.White.copy(alpha = 0.16f), MaterialTheme.shapes.large),
                     contentAlignment = Alignment.Center,
                 ) { Icon(painterResource(R.drawable.ic_launcher_foreground), null, tint = Color.Unspecified, modifier = Modifier.size(72.dp)) }
                 Spacer(Modifier.height(28.dp))
@@ -163,12 +167,26 @@ fun AuthScreen(vm: AuthViewModel) {
                     }
 
                     AnimatedVisibility(isSignUp) {
-                        AppTextField(name, { name = it }, "Full name")
+                        AppTextField(
+                            name, { name = it }, "Full name",
+                            imeAction = ImeAction.Next, capitalization = KeyboardCapitalization.Words,
+                            contentType = ContentType.PersonFullName,
+                        )
                     }
-                    AppTextField(email, { email = it }, "Email", keyboardType = KeyboardType.Email)
+                    AppTextField(
+                        email, { email = it }, "Email", keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next, autoCorrect = false,
+                        contentType = if (isSignUp) ContentType.NewUsername + ContentType.EmailAddress else ContentType.Username + ContentType.EmailAddress,
+                    )
+                    val canSubmit = email.isNotBlank() && password.isNotBlank() && !busy
+                    val submit = { if (isSignUp) vm.signUp(name, email, password) else vm.signIn(email, password) }
                     AppTextField(
                         password, { password = it }, "Password",
                         keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                        keyboardActions = KeyboardActions(onDone = { if (canSubmit) submit() }),
+                        autoCorrect = false,
+                        contentType = if (isSignUp) ContentType.NewPassword else ContentType.Password,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         supportingText = if (isSignUp) "At least 8 characters" else null,
                         trailing = {

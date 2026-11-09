@@ -50,8 +50,9 @@ fun CategoryIcon(category: String, modifier: Modifier = Modifier, size: Dp = 28.
     val bounce by rememberInfiniteTransition(label = "categoryBounce").animateFloat(
         0f, 1f, infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "categoryB",
     )
-    val phase = if (animate) t else 0f
-    val b = if (animate) bounce else 0f
+    val moving = animate && !reducedMotion()
+    val phase = if (moving) t else 0f
+    val b = if (moving) bounce else 0f
     Canvas(modifier.size(size)) {
         when (category) {
             "Food" -> food(color, phase)

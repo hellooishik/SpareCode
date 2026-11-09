@@ -1,5 +1,6 @@
 package com.sparecode.app.ui.reels
 
+import com.sparecode.app.ui.components.reducedMotion
 import android.content.Intent
 import androidx.annotation.RawRes
 import androidx.compose.animation.AnimatedVisibility
@@ -240,11 +241,12 @@ private fun ReelInfo(listing: Listing, onBuy: () -> Unit, showSwipeHint: Boolean
 
 @Composable
 private fun SwipeHint() {
+    val still = reducedMotion()
     val y by rememberInfiniteTransition(label = "hint").animateFloat(
         0f, -10f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "hintY",
     )
     Row(
-        Modifier.fillMaxWidth().padding(top = 12.dp).graphicsLayer { translationY = y },
+        Modifier.fillMaxWidth().padding(top = 12.dp).graphicsLayer { translationY = if (still) 0f else y },
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {

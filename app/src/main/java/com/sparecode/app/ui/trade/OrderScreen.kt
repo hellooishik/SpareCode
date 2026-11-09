@@ -1,5 +1,19 @@
 package com.sparecode.app.ui.trade
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.CheckCircle
+import com.sparecode.app.ui.theme.Spacing
+import com.sparecode.app.ui.components.ConfirmDialog
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.Intent
@@ -65,6 +79,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Date
 
+private const val MAX_PENDING_CHECKS = 24 // × 5s
+
 @Composable
 fun OrderScreen(vm: MarketViewModel, id: String, pending: Boolean, onBack: () -> Unit) {
     // Bumped to re-read the order while a just-paid order is still being confirmed.
@@ -84,7 +100,10 @@ fun OrderScreen(vm: MarketViewModel, id: String, pending: Boolean, onBack: () ->
     var gifting by rememberSaveable { mutableStateOf(false) }
     var confirmWorked by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
-    if (pending && order == UiState.NotFound) {
+    // About two minutes of checking. After that the payment either failed or went to someone else
+    // (and was refunded); stop polling and point the buyer at My purchases.
+    val gaveUp = reload >= MAX_PENDING_CHECKS
+    if (pending && order == UiState.NotFound && !gaveUp) {
         // The order doesn't exist (or isn't readable) until the payment is confirmed. Check again shortly.
         LaunchedEffect(reload) {
             delay(5_000)
@@ -93,13 +112,32 @@ fun OrderScreen(vm: MarketViewModel, id: String, pending: Boolean, onBack: () ->
     }
     // Also covers the reloads, so the screen doesn't flash a spinner every few seconds.
     if (pending && (order == UiState.NotFound || order == UiState.Loading && reload > 0)) {
-        return Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-            InfoCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Payment received. We're confirming it, your code will appear here shortly.")
+        return Box(Modifier.fillMaxSize().padding(Spacing.xl), contentAlignment = Alignment.Center) {
+            Column(Modifier.widthIn(max = 360.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(64.dp).clip(CircleShape).background(LocalExtraColors.current.successSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        Modifier.size(64.dp), strokeWidth = 3.dp,
+                        color = LocalExtraColors.current.success, trackColor = Color.Transparent,
+                    )
+                    Icon(Icons.Filled.CheckCircle, null, tint = LocalExtraColors.current.success, modifier = Modifier.size(28.dp))
                 }
+                Spacer(Modifier.height(Spacing.lg))
+                Text(
+                    if (gaveUp) "Still confirming" else "Payment received",
+                    style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(Spacing.xs))
+                Text(
+                    if (gaveUp) "This is taking longer than usual. Check My purchases in a few minutes. " +
+                        "If the coupon was sold to someone else, your money is refunded automatically."
+                    else "We're confirming it with the bank. Your code will appear here shortly, no need to pay again.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }
@@ -128,7 +166,7 @@ fun OrderScreen(vm: MarketViewModel, id: String, pending: Boolean, onBack: () ->
         }
 
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.primaryContainer,
             border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
             modifier = Modifier.fillMaxWidth(),
@@ -136,10 +174,14 @@ fun OrderScreen(vm: MarketViewModel, id: String, pending: Boolean, onBack: () ->
             Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("YOUR COUPON CODE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 Spacer(Modifier.height(10.dp))
-                if (codeFailed) Text(
-                    "Couldn't load your code", style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                ) else Text(
+                if (codeFailed) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(Spacing.sm))
+                    Text(
+                        "Couldn't load your code. It's safe, try again.", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                } else Text(
                     scrambledText(code),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 28.sp,
@@ -148,7 +190,11 @@ fun OrderScreen(vm: MarketViewModel, id: String, pending: Boolean, onBack: () ->
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Spacer(Modifier.height(14.dp))
-                if (codeFailed) TextButton(onClick = { codeAttempt++ }) { Text("Retry") }
+                if (codeFailed) FilledTonalButton(onClick = { codeAttempt++ }) {
+                    Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(Spacing.sm))
+                    Text("Try again")
+                }
                 else TextButton(
                     onClick = {
                         scope.launch {
@@ -213,12 +259,13 @@ fun OrderScreen(vm: MarketViewModel, id: String, pending: Boolean, onBack: () ->
         onDismiss = { gifting = false },
         onSend = { email, note -> vm.giftOrder(id, email, note) { gifting = false } },
     )
-    if (confirmWorked) AlertDialog(
-        onDismissRequest = { confirmWorked = false },
-        title = { Text("The code worked?") },
-        text = { Text("This pays the seller now and ends your refund window.") },
-        confirmButton = { TextButton(onClick = { confirmWorked = false; vm.confirmOrder(id) }) { Text("Yes, pay the seller") } },
-        dismissButton = { TextButton(onClick = { confirmWorked = false }) { Text("Cancel") } },
+    if (confirmWorked) ConfirmDialog(
+        title = "The code worked?",
+        text = "This pays the seller now and ends your refund window.",
+        confirmLabel = "Yes, pay the seller",
+        onConfirm = { confirmWorked = false; vm.confirmOrder(id) },
+        onDismiss = { confirmWorked = false },
+        icon = Icons.Filled.CheckCircle,
     )
     if (disputing) DisputeDialog(onDismiss = { disputing = false }, onSubmit = { vm.disputeOrder(id, it); disputing = false })
 }

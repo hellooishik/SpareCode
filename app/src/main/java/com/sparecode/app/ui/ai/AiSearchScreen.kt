@@ -137,7 +137,7 @@ fun AiSearchScreen(vm: MarketViewModel, initialQuery: String?, onOpenListing: (S
                 leadingIcon = { AiOrb(26.dp, thinking = thinking) },
                 trailingIcon = { IconButton(onClick = { ask(query) }) { Icon(Icons.AutoMirrored.Filled.Send, "Search", tint = MaterialTheme.colorScheme.primary) } },
                 singleLine = true,
-                shape = RoundedCornerShape(20.dp),
+                shape = MaterialTheme.shapes.large,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { ask(query) }),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -282,7 +282,7 @@ private fun WebDealCard(deal: WebDeal, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.fillMaxWidth(),
@@ -296,7 +296,7 @@ private fun WebDealCard(deal: WebDeal, modifier: Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 deal.code?.let { code ->
                     Box(
-                        Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primaryContainer)
+                        Modifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.primaryContainer)
                             .clickable {
                                 scope.launch {
                                     clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Coupon code", code)))

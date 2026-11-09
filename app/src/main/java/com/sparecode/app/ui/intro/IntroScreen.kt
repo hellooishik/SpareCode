@@ -1,5 +1,12 @@
 package com.sparecode.app.ui.intro
 
+import com.sparecode.app.ui.theme.VioletDeep
+import com.sparecode.app.ui.theme.VioletBright
+import com.sparecode.app.ui.components.reducedMotion
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
+import androidx.core.content.edit
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -44,16 +51,34 @@ import kotlinx.coroutines.launch
 
 private const val Name = "SpareCode"
 
-/** Launch screen: the SpareCode logo and name animate in, then the app opens. */
+private const val Prefs = "sparecode_ui"
+private const val IntroSeenKey = "intro_seen"
+
+/** True once the intro has played on this install; it only shows on first launch. */
+fun introSeen(context: Context): Boolean =
+    context.getSharedPreferences(Prefs, Context.MODE_PRIVATE).getBoolean(IntroSeenKey, false)
+
+fun markIntroSeen(context: Context) =
+    context.getSharedPreferences(Prefs, Context.MODE_PRIVATE).edit { putBoolean(IntroSeenKey, true) }
+
+/** First-launch screen: the SpareCode logo and name animate in, then the app opens. Tap anywhere to skip. */
 @Composable
 fun IntroScreen(onFinished: () -> Unit) {
     val finish by rememberUpdatedState(onFinished)
+    val reduced = reducedMotion()
     StatusBarIcons(onDark = true)
     LaunchedEffect(Unit) {
-        delay(2_200)
+        delay(if (reduced) 900 else 2_200)
         finish()
     }
-    Box(Modifier.fillMaxSize().background(VioletNight)) {
+    Box(
+        Modifier.fillMaxSize().background(VioletNight)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClickLabel = "Skip intro",
+            ) { finish() },
+    ) {
         LogoReveal(Modifier.align(Alignment.Center))
     }
 }
@@ -69,13 +94,13 @@ private fun LogoReveal(modifier: Modifier) {
     Box(modifier, contentAlignment = Alignment.Center) {
         Box(
             Modifier.size(320.dp).graphicsLayer { alpha = glow.value; scaleX = 0.6f + glow.value * 0.4f; scaleY = scaleX }
-                .background(Brush.radialGradient(listOf(Color(0xFF6E52FF).copy(alpha = 0.55f), Color.Transparent))),
+                .background(Brush.radialGradient(listOf(VioletBright.copy(alpha = 0.55f), Color.Transparent))),
         )
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 Modifier.size(104.dp)
                     .graphicsLayer { scaleX = logo.value; scaleY = logo.value; alpha = logo.value.coerceIn(0f, 1f); rotationZ = (1f - logo.value) * -20f }
-                    .background(Brush.linearGradient(listOf(Color(0xFF6E52FF), Color(0xFF3A22C4))), RoundedCornerShape(30.dp)),
+                    .background(Brush.linearGradient(listOf(VioletBright, VioletDeep)), MaterialTheme.shapes.extraLarge),
                 contentAlignment = Alignment.Center,
             ) { Icon(painterResource(R.drawable.ic_launcher_foreground), null, tint = Color.Unspecified, modifier = Modifier.size(120.dp)) }
             Spacer(Modifier.height(22.dp))

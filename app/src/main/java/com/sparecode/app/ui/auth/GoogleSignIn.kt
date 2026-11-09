@@ -6,6 +6,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.sparecode.app.R
@@ -27,6 +28,8 @@ object GoogleSignIn {
             }
         } catch (_: GetCredentialCancellationException) {
             null
+        } catch (_: NoCredentialException) {
+            error("No Google account on this phone. Add one in Settings, or sign in with email.")
         }
     }
 

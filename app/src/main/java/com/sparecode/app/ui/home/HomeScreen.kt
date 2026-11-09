@@ -1,5 +1,15 @@
 package com.sparecode.app.ui.home
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import com.sparecode.app.ui.theme.TangerineDeep
+import com.sparecode.app.ui.theme.VioletDeep
+import com.sparecode.app.ui.theme.VioletBright
+import com.sparecode.app.ui.theme.Violet
+import com.sparecode.app.ui.theme.Love
+import com.sparecode.app.ui.theme.Spacing
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -268,15 +278,15 @@ fun HomeScreen(
                 }
             }
         } else {
-            // Three compact coupons per row.
-            val rows = shown.take(visible).chunked(3)
+            // Two coupons per row: room for brand, title and price at a readable size.
+            val rows = shown.take(visible).chunked(2)
             itemsIndexed(rows, key = { _, row -> "row:" + row.joinToString { it.id } }) { i, row ->
                 Row(
-                    Modifier.animateItem().padding(horizontal = 16.dp, vertical = 5.dp).enterUp(i),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    Modifier.animateItem().padding(horizontal = Spacing.lg, vertical = 6.dp).enterUp(i),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.md),
                 ) {
                     row.forEach { listing -> MiniCoupon(listing, onClick = { onOpenListing(listing.id) }, modifier = Modifier.weight(1f)) }
-                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -312,7 +322,7 @@ fun HomeScreen(
         SmallFloatingActionButton(
             onClick = { scope.launch { listState.animateScrollToItem(0) } },
             containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = Color.White,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
             shape = CircleShape,
         ) { Icon(Icons.Filled.KeyboardArrowUp, "Back to top") }
     }
@@ -334,14 +344,15 @@ private fun SortPills(selected: DealSort, onSort: (DealSort) -> Unit, modifier: 
                 tween(250), label = "sortBg",
             )
             val fg by animateColorAsState(
-                if (active) Color.White else MaterialTheme.colorScheme.primary, tween(250), label = "sortFg",
+                if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary, tween(250), label = "sortFg",
             )
             val interaction = remember { MutableInteractionSource() }
             Text(
                 option.label, style = MaterialTheme.typography.labelLarge, color = fg,
-                modifier = Modifier.pressScale(interaction, 0.92f).clip(RoundedCornerShape(50)).background(bg)
-                    .clickable(interaction, indication = null) { onSort(option) }
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                modifier = Modifier.minimumInteractiveComponentSize()
+                    .pressScale(interaction, 0.92f).clip(CircleShape).background(bg)
+                    .selectable(active, interaction, indication = null, role = Role.RadioButton) { onSort(option) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
             )
         }
     }
@@ -350,16 +361,13 @@ private fun SortPills(selected: DealSort, onSort: (DealSort) -> Unit, modifier: 
 /** Sign-off at the very bottom of home. */
 @Composable
 private fun MadeInIndiaFooter() {
-    val beat by rememberInfiniteTransition(label = "heart").animateFloat(
-        1f, 1.25f, infiniteRepeatable(tween(450, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "heartBeat",
-    )
     Column(
         Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(56.dp).clip(RoundedCornerShape(18.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF6E52FF), Color(0xFF3A22C4)))),
+            Modifier.size(56.dp).clip(MaterialTheme.shapes.medium)
+                .background(Brush.linearGradient(listOf(VioletBright, VioletDeep))),
             contentAlignment = Alignment.Center,
         ) { Icon(painterResource(R.drawable.ic_launcher_foreground), null, tint = Color.Unspecified, modifier = Modifier.size(64.dp)) }
         Spacer(Modifier.height(10.dp))
@@ -371,8 +379,8 @@ private fun MadeInIndiaFooter() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Made with ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Icon(
-                Icons.Filled.Favorite, "love", tint = Color(0xFFE5484D),
-                modifier = Modifier.size(16.dp).graphicsLayer { scaleX = beat; scaleY = beat },
+                Icons.Filled.Favorite, "love", tint = Love,
+                modifier = Modifier.size(16.dp),
             )
             Text(" in India", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -393,8 +401,8 @@ private fun CompactBar(
         Column(Modifier.statusBarsPadding().padding(top = 8.dp, bottom = 8.dp)) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(
-                    Modifier.weight(1f).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surface)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(50))
+                    Modifier.weight(1f).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                         .clickable(onClick = onOpenAi).padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -404,11 +412,16 @@ private fun CompactBar(
                 }
                 Spacer(Modifier.width(10.dp))
                 Box(
-                    Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable(onClick = onOpenProfile),
+                    Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = "Open profile", onClick = onOpenProfile),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(name.take(1).uppercase().ifBlank { "S" }, style = MaterialTheme.typography.titleMedium, color = Color.White)
-                    if (photoUrl.isNotBlank()) AsyncImage(photoUrl, "Profile", contentScale = ContentScale.Crop, modifier = Modifier.size(42.dp))
+                    Box(
+                        Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(name.take(1).uppercase().ifBlank { "S" }, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimary)
+                        if (photoUrl.isNotBlank()) AsyncImage(photoUrl, "Profile", contentScale = ContentScale.Crop, modifier = Modifier.size(42.dp))
+                    }
                 }
             }
             AnimatedVisibility(showFilters) {
@@ -438,13 +451,8 @@ private fun Header(name: String, photoUrl: String, liveCount: Int, endingCount: 
         start = Offset(500f + 500f * cos(angle), 300f * sin(angle)),
         end = Offset(500f - 500f * cos(angle), 600f - 300f * sin(angle)),
     )
-    var hint by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(2200)
-            hint = hint + 1
-        }
-    }
+    // First example query, shown at rest. Home keeps motion to this header and the "Ending soon" dot.
+    val hint = 0
 
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 36.dp, bottomEnd = 36.dp)).background(brush)) {
     AuroraGlow()
@@ -482,21 +490,15 @@ private fun Header(name: String, photoUrl: String, liveCount: Int, endingCount: 
 @Composable
 private fun Announcement(text: String, url: String) {
     val uri = LocalUriHandler.current
-    val shine = rememberDrift(3000)
     Row(
         Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp).fillMaxWidth().enterUp(0)
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(Tangerine, Tangerine.copy(alpha = 0.75f), Tangerine),
-                    start = Offset(1200f * shine - 400f, 0f), end = Offset(1200f * shine, 200f),
-                ),
-            )
+            .clip(MaterialTheme.shapes.medium)
+            .background(Brush.horizontalGradient(listOf(Tangerine, TangerineDeep)))
             .clickable(enabled = url.isNotBlank()) { runCatching { uri.openUri(url) } }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PulsingDot(Color.White, 6.dp)
+        PulsingDot(Color.White, 6.dp, animated = false)
         Spacer(Modifier.width(8.dp))
         Text(text, style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.weight(1f))
     }
@@ -528,7 +530,7 @@ private fun ProfileButton(name: String, photoUrl: String, onClick: () -> Unit) {
 @Composable
 private fun Stat(value: Long, label: String, accent: Boolean = false) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 12.dp, vertical = 6.dp),
+        Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (accent) {
@@ -543,21 +545,20 @@ private fun Stat(value: Long, label: String, accent: Boolean = false) {
 @Composable
 private fun WatchAllChip(onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primaryContainer)
-            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+        Modifier.minimumInteractiveComponentSize()
+            .clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer)
+            .clickable(onClickLabel = "Watch all deal reels", role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Filled.PlayArrow, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-        Text("Watch", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text("Watch", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
 
 /** Story-style bubble with a slowly spinning gradient ring, like unseen stories. */
 @Composable
 private fun ReelBubble(listing: Listing, modifier: Modifier, onClick: () -> Unit) {
-    val spin by rememberInfiniteTransition(label = "ring").animateFloat(
-        0f, 360f, infiniteRepeatable(tween(4000, easing = LinearEasing)), label = "ringAngle",
-    )
     val interaction = remember { MutableInteractionSource() }
     val tint = brandColor(listing.brandColor, MaterialTheme.colorScheme.primary)
     Column(
@@ -566,7 +567,7 @@ private fun ReelBubble(listing: Listing, modifier: Modifier, onClick: () -> Unit
     ) {
         Box(contentAlignment = Alignment.Center) {
             Box(
-                Modifier.size(70.dp).rotate(spin).clip(CircleShape)
+                Modifier.size(70.dp).clip(CircleShape)
                     .background(Brush.sweepGradient(listOf(Tangerine, MaterialTheme.colorScheme.primary, tint, Tangerine))),
             )
             Box(Modifier.size(64.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background))
@@ -588,7 +589,7 @@ private fun EndingSoonCard(listing: Listing, modifier: Modifier, onClick: () -> 
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.width(240.dp).pressScale(interaction),
@@ -601,10 +602,10 @@ private fun EndingSoonCard(listing: Listing, modifier: Modifier, onClick: () -> 
                 Text(formatPrice(listing.price), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             }
             Spacer(Modifier.height(10.dp))
-            Text(listing.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(40.dp))
+            Text(listing.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.heightIn(min = 40.dp))
             Spacer(Modifier.height(10.dp))
             Row(
-                Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.error.copy(alpha = 0.1f))
+                Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.error.copy(alpha = 0.1f))
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -626,16 +627,17 @@ private fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) 
     )
     val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier.pressScale(interaction, 0.92f).clip(RoundedCornerShape(50)).background(container)
-            .border(1.dp, if (selected) Color.Transparent else MaterialTheme.colorScheme.outline, RoundedCornerShape(50))
-            .clickable(interaction, indication = null, onClick = onClick)
+        Modifier.minimumInteractiveComponentSize()
+            .pressScale(interaction, 0.92f).clip(CircleShape).background(container)
+            .border(1.dp, if (selected) Color.Transparent else MaterialTheme.colorScheme.outline, CircleShape)
+            .selectable(selected, interaction, indication = null, role = Role.Tab, onClick = onClick)
             .padding(start = 8.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier.size(30.dp).clip(CircleShape).background(if (selected) Color.White.copy(alpha = 0.25f) else tint.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center,
-        ) { CategoryIcon(label, size = 20.dp, color = if (selected) Color.White else tint) }
+        ) { CategoryIcon(label, size = 20.dp, color = if (selected) Color.White else tint, animate = false) }
         Spacer(Modifier.width(8.dp))
         Text(label, style = MaterialTheme.typography.labelLarge, color = content)
     }
@@ -645,9 +647,8 @@ private fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) 
 @Composable
 private fun AiSearchBar(hint: String, onClick: () -> Unit, modifier: Modifier) {
     val interaction = remember { MutableInteractionSource() }
-    val shimmer = rememberDrift(2600)
     Row(
-        modifier.fillMaxWidth().pressScale(interaction, 0.97f).clip(RoundedCornerShape(18.dp))
+        modifier.fillMaxWidth().pressScale(interaction, 0.97f).clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surface)
             .clickable(interaction, indication = null, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 14.dp),
@@ -664,8 +665,8 @@ private fun AiSearchBar(hint: String, onClick: () -> Unit, modifier: Modifier) {
         ) { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1) }
         Text(
             "AI", style = MaterialTheme.typography.labelSmall, color = Color.White,
-            modifier = Modifier.clip(RoundedCornerShape(50))
-                .background(Brush.linearGradient(listOf(Tangerine, MaterialTheme.colorScheme.primary), start = Offset(200f * shimmer, 0f), end = Offset(200f * shimmer + 120f, 60f)))
+            modifier = Modifier.clip(CircleShape)
+                .background(Brush.horizontalGradient(listOf(Tangerine, Violet)))
                 .padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
@@ -677,7 +678,7 @@ private fun LoadingSkeleton() {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             repeat(4) { Box(Modifier.size(64.dp).clip(CircleShape).shimmer()) }
         }
-        repeat(3) { Box(Modifier.fillMaxWidth().height(124.dp).clip(RoundedCornerShape(20.dp)).shimmer()) }
+        repeat(3) { Box(Modifier.fillMaxWidth().height(124.dp).clip(MaterialTheme.shapes.large).shimmer()) }
     }
 }
 

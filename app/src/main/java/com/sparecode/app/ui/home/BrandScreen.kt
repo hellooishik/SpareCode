@@ -46,7 +46,7 @@ fun BrandScreen(vm: MarketViewModel, brandId: String, onOpenListing: (String) ->
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Column(
-                Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(28.dp))
+                Modifier.fillMaxWidth().padding(16.dp).clip(MaterialTheme.shapes.extraLarge)
                     .background(Brush.linearGradient(listOf(tint, tint.copy(alpha = 0.7f))))
                     .padding(20.dp),
             ) {

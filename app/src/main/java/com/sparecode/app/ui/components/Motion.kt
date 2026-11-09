@@ -19,7 +19,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -36,11 +39,31 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
+
+/**
+ * Overrides the system reduced-motion check (e.g. in previews or tests). Null means "ask the system".
+ */
+val LocalReducedMotion = compositionLocalOf<Boolean?> { null }
+
+/** True when the user turned animations off (Developer options or Accessibility > Remove animations). */
+fun isAnimationDisabled(context: Context): Boolean =
+    runCatching {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }.getOrDefault(false)
+
+/** Whether decorative and entrance motion should be skipped. Read once per composition host. */
+@Composable
+fun reducedMotion(): Boolean {
+    LocalReducedMotion.current?.let { return it }
+    val context = LocalContext.current
+    return remember(context) { isAnimationDisabled(context) }
+}
 
 /** Shrinks slightly while pressed, like modern app cards. Pass the same source to the clickable. */
 fun Modifier.pressScale(interaction: MutableInteractionSource, pressed: Float = 0.96f): Modifier = composed {
@@ -55,6 +78,7 @@ fun Modifier.pressScale(interaction: MutableInteractionSource, pressed: Float = 
 
 /** Fades and slides content up the first time it appears, delayed by [index] for a staggered list. */
 fun Modifier.enterUp(index: Int = 0, distance: Dp = 24.dp, stepMillis: Int = 60): Modifier = composed {
+    if (reducedMotion()) return@composed Modifier
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         delay((index.coerceAtMost(8) * stepMillis).toLong())
@@ -70,6 +94,7 @@ fun Modifier.enterUp(index: Int = 0, distance: Dp = 24.dp, stepMillis: Int = 60)
 fun Modifier.shimmer(): Modifier = composed {
     val base = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
     val highlight = MaterialTheme.colorScheme.surface
+    if (reducedMotion()) return@composed drawWithContent { drawRect(base) }
     val x by rememberInfiniteTransition(label = "shimmer").animateFloat(
         -1f, 2f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "shimmerX",
     )
@@ -86,7 +111,13 @@ fun Modifier.shimmer(): Modifier = composed {
 }
 
 @Composable
-fun PulsingDot(color: Color, size: Dp = 8.dp) {
+fun PulsingDot(color: Color, size: Dp = 8.dp, animated: Boolean = true) {
+    if (!animated || reducedMotion()) {
+        Box(Modifier.size(size * 2.4f), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(size).clip(CircleShape).background(color))
+        }
+        return
+    }
     val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
         1f, 2.4f, infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Restart), label = "pulseScale",
     )
@@ -120,8 +151,9 @@ fun rememberCountdown(endMillis: Long): String {
 /** Number that counts up from 0 when first shown. */
 @Composable
 fun CountUpText(value: Long, style: TextStyle, color: Color = Color.Unspecified, prefix: String = "", modifier: Modifier = Modifier) {
-    val anim = remember { Animatable(0f) }
-    LaunchedEffect(value) { anim.animateTo(value.toFloat(), tween(900, easing = FastOutSlowInEasing)) }
+    val reduced = reducedMotion()
+    val anim = remember { Animatable(if (reduced) value.toFloat() else 0f) }
+    LaunchedEffect(value) { if (reduced) anim.snapTo(value.toFloat()) else anim.animateTo(value.toFloat(), tween(900, easing = FastOutSlowInEasing)) }
     Text("$prefix${anim.value.toLong()}", style = style, color = color, modifier = modifier)
 }
 
@@ -129,6 +161,7 @@ fun CountUpText(value: Long, style: TextStyle, color: Color = Color.Unspecified,
 @Composable
 fun scrambledText(text: String?, durationMillis: Long = 900): String {
     val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    if (reducedMotion()) return text ?: "••••••"
     val shown by produceState(initialValue = text?.map { chars.random() }?.joinToString("") ?: "••••••", text) {
         if (text == null) return@produceState
         val start = System.currentTimeMillis()
@@ -146,6 +179,7 @@ fun scrambledText(text: String?, durationMillis: Long = 900): String {
 /** Slowly drifting angle, for animated gradients. */
 @Composable
 fun rememberDrift(periodMillis: Int = 8000): Float {
+    if (reducedMotion()) return 0f
     val t by rememberInfiniteTransition(label = "drift").animateFloat(
         0f, 1f, infiniteRepeatable(tween(periodMillis, easing = LinearEasing)), label = "driftT",
     )

@@ -124,7 +124,7 @@ fun SellingScreen(
 private fun Stat(label: String, value: Long, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
@@ -141,7 +141,7 @@ private fun OrderRow(order: Order, modifier: Modifier, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.pressScale(interaction),

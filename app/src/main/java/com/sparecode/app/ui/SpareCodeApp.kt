@@ -1,5 +1,7 @@
 package com.sparecode.app.ui
 
+import com.sparecode.app.ui.intro.markIntroSeen
+import com.sparecode.app.ui.intro.introSeen
 import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -78,8 +80,8 @@ private val Titles = mapOf(
 fun SpareCodeApp(authVm: AuthViewModel = viewModel()) {
     val user by authVm.user.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    // Plays once per launch, not again after rotation.
-    var introDone by rememberSaveable { mutableStateOf(false) }
+    // Plays on first launch only (and not again after rotation).
+    var introDone by rememberSaveable { mutableStateOf(introSeen(context)) }
 
     Crossfade(
         when {
@@ -91,7 +93,10 @@ fun SpareCodeApp(authVm: AuthViewModel = viewModel()) {
         label = "root",
     ) { screen ->
         when (screen) {
-            "intro" -> IntroScreen(onFinished = { introDone = true })
+            "intro" -> IntroScreen(onFinished = {
+                if (!introDone) markIntroSeen(context)
+                introDone = true
+            })
             "auth" -> {
                 StatusBarIcons(onDark = true)
                 AuthScreen(authVm)

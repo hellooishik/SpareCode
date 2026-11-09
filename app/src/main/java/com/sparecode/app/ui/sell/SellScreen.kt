@@ -1,5 +1,12 @@
 package com.sparecode.app.ui.sell
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import com.sparecode.app.ui.components.UpiTextField
+import com.sparecode.app.ui.components.ConfirmDialog
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -126,12 +133,14 @@ fun SellScreen(vm: MarketViewModel, presetBrandId: String?, onListed: () -> Unit
     val dirty = draft != CouponDraft(brandId = presetBrandId) || proof != null
     BackHandler(enabled = dirty) { confirmDiscard = true }
     if (confirmDiscard) {
-        AlertDialog(
-            onDismissRequest = { confirmDiscard = false },
-            title = { Text("Discard this listing?") },
-            text = { Text("The details you've entered will be lost.") },
-            confirmButton = { TextButton(onClick = { confirmDiscard = false; onDiscard() }) { Text("Discard") } },
-            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
+        ConfirmDialog(
+            title = "Discard this listing?",
+            text = "The details you've entered will be lost.",
+            confirmLabel = "Discard",
+            onConfirm = { confirmDiscard = false; onDiscard() },
+            onDismiss = { confirmDiscard = false },
+            dismissLabel = "Keep editing",
+            destructive = true,
         )
     }
 
@@ -152,7 +161,7 @@ fun SellScreen(vm: MarketViewModel, presetBrandId: String?, onListed: () -> Unit
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 when (current) {
-                    0 -> DetailsStep(draft, brand, brands, isBrandAdmin = brand?.adminUids?.contains(vm.currentUid) == true) {
+                    0 -> DetailsStep(draft, brand, brands, isBrandAdmin = brand?.adminUids?.contains(vm.currentUid) == true, error = error) {
                         draft = it
                         error = null
                     }
@@ -165,7 +174,8 @@ fun SellScreen(vm: MarketViewModel, presetBrandId: String?, onListed: () -> Unit
                         }
                     }
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                // Errors that belong to a text field show on that field; the rest (brand, expiry) show here.
+                error?.takeIf { it !in FieldErrors }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Spacer(Modifier.height(4.dp))
                 when (current) {
                     0 -> PrimaryButton("Next: add proof", onClick = {
@@ -183,6 +193,12 @@ fun SellScreen(vm: MarketViewModel, presetBrandId: String?, onListed: () -> Unit
         }
     }
 }
+
+// Messages from MarketViewModel.validateDraft that map to a single text field.
+private const val TitleError = "Describe the offer"
+private const val CodeError = "Enter the coupon code"
+private const val PriceError = "Enter a valid price"
+private val FieldErrors = setOf(TitleError, CodeError, PriceError)
 
 @Composable
 private fun StepHeader(step: Int) {
@@ -206,7 +222,14 @@ private fun StepHeader(step: Int) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DetailsStep(draft: CouponDraft, brand: Brand?, brands: List<Brand>, isBrandAdmin: Boolean, onChange: (CouponDraft) -> Unit) {
+private fun DetailsStep(
+    draft: CouponDraft,
+    brand: Brand?,
+    brands: List<Brand>,
+    isBrandAdmin: Boolean,
+    error: String?,
+    onChange: (CouponDraft) -> Unit,
+) {
     var pickingBrand by rememberSaveable { mutableStateOf(false) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
 
@@ -223,8 +246,15 @@ private fun DetailsStep(draft: CouponDraft, brand: Brand?, brands: List<Brand>, 
         title = brand?.name ?: "Choose a brand",
         subtitle = if (brand == null) null else if (isBrandAdmin) "Listing as official partner" else brand.category,
     )
-    AppTextField(draft.title, { onChange(draft.copy(title = it)) }, "Offer", supportingText = "e.g. ₹200 off on orders above ₹999")
-    AppTextField(draft.description, { onChange(draft.copy(description = it)) }, "Description and terms", singleLine = false)
+    AppTextField(
+        draft.title, { onChange(draft.copy(title = it)) }, "Offer", supportingText = "e.g. ₹200 off on orders above ₹999",
+        isError = error == TitleError, errorText = error, imeAction = ImeAction.Next,
+        capitalization = KeyboardCapitalization.Sentences,
+    )
+    AppTextField(
+        draft.description, { onChange(draft.copy(description = it)) }, "Description and terms", singleLine = false,
+        capitalization = KeyboardCapitalization.Sentences,
+    )
     PickerRow(
         onClick = { pickingDate = true },
         leading = { Icon(Icons.Filled.DateRange, null, tint = MaterialTheme.colorScheme.primary) },
@@ -234,8 +264,14 @@ private fun DetailsStep(draft: CouponDraft, brand: Brand?, brands: List<Brand>, 
     AppTextField(
         draft.price, { new -> onChange(draft.copy(price = new.filter(Char::isDigit).take(6))) }, "Your price (₹)",
         keyboardType = KeyboardType.Number, supportingText = "Tip: price it well below the discount it gives",
+        isError = error == PriceError, errorText = error, imeAction = ImeAction.Next,
     )
-    AppTextField(draft.code, { onChange(draft.copy(code = it.trim())) }, "Coupon code", supportingText = "Only the buyer will see this")
+    AppTextField(
+        draft.code, { onChange(draft.copy(code = it.trim())) }, "Coupon code", supportingText = "Only the buyer will see this",
+        isError = error == CodeError, errorText = error, imeAction = ImeAction.Done,
+        capitalization = KeyboardCapitalization.Characters, autoCorrect = false,
+        textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, letterSpacing = 1.sp),
+    )
     Text("Category", style = MaterialTheme.typography.titleSmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Categories.forEach { c ->
@@ -284,7 +320,7 @@ private fun ProofStep(proof: Uri?, onProof: (Uri) -> Unit, declared: Boolean, on
     )
     Surface(
         onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
         border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth().height(220.dp),
@@ -302,7 +338,7 @@ private fun ProofStep(proof: Uri?, onProof: (Uri) -> Unit, declared: Boolean, on
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Add, null, tint = Color.White)
+                    Icon(Icons.Filled.Add, null, tint = MaterialTheme.colorScheme.onPrimary)
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("Upload coupon screenshot", style = MaterialTheme.typography.titleMedium)
@@ -311,7 +347,7 @@ private fun ProofStep(proof: Uri?, onProof: (Uri) -> Unit, declared: Boolean, on
         }
     }
     Row(
-        Modifier.clip(RoundedCornerShape(16.dp)).clickable { onDeclared(!declared) }.padding(vertical = 4.dp),
+        Modifier.clip(MaterialTheme.shapes.medium).clickable { onDeclared(!declared) }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Checkbox(declared, onDeclared)
@@ -455,10 +491,7 @@ private fun PayStep(vm: MarketViewModel, brand: Brand?, onListNow: (String?) -> 
         }
         PrimaryButton("List my coupon", loading = busy, onClick = { onListNow(null) })
     } else {
-        AppTextField(
-            upi, { upi = it.trim().lowercase() }, "Your UPI ID",
-            keyboardType = KeyboardType.Email, supportingText = "e.g. yourname@okaxis or 98xxxxxx@ybl",
-        )
+        UpiTextField(upi, { upi = it.trim().lowercase() }, "Your UPI ID")
         PrimaryButton("Save UPI and list", loading = busy, enabled = UpiPattern.matches(upi), onClick = { onListNow(upi) })
         if (!changing) {
             TextButton(onClick = { onListNow(null) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
@@ -472,7 +505,7 @@ private fun PayStep(vm: MarketViewModel, brand: Brand?, onListNow: (String?) -> 
 private fun PickerRow(onClick: () -> Unit, leading: @Composable () -> Unit, title: String, subtitle: String?) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {

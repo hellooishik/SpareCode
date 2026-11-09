@@ -30,13 +30,17 @@ fun AiOrb(size: Dp, modifier: Modifier = Modifier, thinking: Boolean = false) {
     val breathe by transition.animateFloat(
         0.88f, 1f, infiniteRepeatable(tween(if (thinking) 500 else 1600), RepeatMode.Reverse), label = "orbBreathe",
     )
+    // Under reduced motion the idle orb is still; while thinking it keeps moving because it signals work.
+    val still = reducedMotion() && !thinking
+    val angle = if (still) 0f else spin
+    val scale = if (still) 1f else breathe
     Canvas(modifier.size(size)) {
         val r = this.size.minDimension / 2
         val c = Offset(r, r)
         drawCircle(Brush.radialGradient(listOf(Violet.copy(alpha = 0.35f), Color.Transparent), c, r), r, c)
-        rotate(spin, c) {
-            drawCircle(Brush.sweepGradient(listOf(Violet, Tangerine, Mint, Violet), c), r * 0.78f * breathe, c)
+        rotate(angle, c) {
+            drawCircle(Brush.sweepGradient(listOf(Violet, Tangerine, Mint, Violet), c), r * 0.78f * scale, c)
         }
-        drawCircle(Color.White.copy(alpha = 0.85f), r * 0.28f * breathe, Offset(c.x - r * 0.12f, c.y - r * 0.12f))
+        drawCircle(Color.White.copy(alpha = 0.85f), r * 0.28f * scale, Offset(c.x - r * 0.12f, c.y - r * 0.12f))
     }
 }

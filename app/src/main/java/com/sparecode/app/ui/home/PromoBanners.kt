@@ -46,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import com.sparecode.app.ui.components.AiOrb
 import com.sparecode.app.ui.components.CategoryIcon
 import com.sparecode.app.ui.components.pressScale
-import com.sparecode.app.ui.components.rememberDrift
 import com.sparecode.app.ui.formatPrice
 import kotlinx.coroutines.delay
 import kotlin.math.absoluteValue
@@ -139,10 +138,11 @@ fun PromoBanners(stats: Map<String, CategoryStat>, onAction: (BannerAction) -> U
 @Composable
 private fun BannerCard(banner: Banner, parallax: Float, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
-    val t = rememberDrift(6000)
+    // Decoration is drawn at rest; motion on home is kept to the header and one accent.
+    val t = 0f
     Box(
         Modifier.fillMaxWidth().aspectRatio(2.1f).pressScale(interaction, 0.97f)
-            .clip(RoundedCornerShape(26.dp))
+            .clip(MaterialTheme.shapes.extraLarge)
             .background(Brush.linearGradient(banner.colors))
             .clickable(interaction, indication = null, onClick = onClick),
     ) {
@@ -170,8 +170,8 @@ private fun BannerCard(banner: Banner, parallax: Float, onClick: () -> Unit) {
                 .size(88.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center,
         ) {
-            if (banner.icon != null) CategoryIcon(banner.icon, size = 52.dp, color = Color.White)
-            else AiOrb(70.dp, thinking = true)
+            if (banner.icon != null) CategoryIcon(banner.icon, size = 52.dp, color = Color.White, animate = false)
+            else AiOrb(70.dp)
         }
         Column(
             Modifier.align(Alignment.CenterStart).padding(start = 20.dp, end = 118.dp),

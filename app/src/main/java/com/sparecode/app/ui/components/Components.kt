@@ -1,5 +1,22 @@
 package com.sparecode.app.ui.components
 
+import com.sparecode.app.ui.UpiPattern
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Warning
+import com.sparecode.app.ui.theme.Spacing
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.heightIn
 import android.app.Activity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -134,9 +151,10 @@ fun CouponTicket(listing: Listing, onClick: () -> Unit, footer: String? = null) 
         shape = TicketShape(StubWidth),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth().height(124.dp).pressScale(interaction),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 124.dp).pressScale(interaction),
     ) {
-        Row {
+        // Intrinsic height lets the stub and divider fill the card when large text makes it grow.
+        Row(Modifier.height(IntrinsicSize.Min)) {
             Column(
                 Modifier.width(StubWidth).fillMaxHeight().background(tint.copy(alpha = 0.10f)).padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -184,7 +202,7 @@ fun DashedLine(modifier: Modifier = Modifier, horizontal: Boolean = false) {
 @Composable
 fun Pill(text: String, container: Color, content: Color, icon: ImageVector? = null) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(container).padding(horizontal = 10.dp, vertical = 4.dp),
+        Modifier.clip(CircleShape).background(container).padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -215,8 +233,8 @@ fun PrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
-        modifier = modifier.fillMaxWidth().height(56.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = ButtonDefaults.buttonColors(containerColor = containerColor),
     ) {
         if (loading) {
@@ -238,8 +256,8 @@ fun SecondaryButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.fillMaxWidth().height(56.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp),
+        shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         contentPadding = PaddingValues(horizontal = 16.dp),
     ) {
@@ -259,18 +277,38 @@ fun AppTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     supportingText: String? = null,
     trailing: @Composable (() -> Unit)? = null,
+    isError: Boolean = false,
+    errorText: String? = null,
+    imeAction: ImeAction = ImeAction.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
+    autoCorrect: Boolean = keyboardType == KeyboardType.Text,
+    textStyle: TextStyle = LocalTextStyle.current,
+    contentType: ContentType? = null,
 ) {
+    // An error message replaces the helper line so the field never jumps by two lines.
+    val showError = isError && !errorText.isNullOrBlank()
+    val support = if (showError) errorText else supportingText
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
         singleLine = singleLine,
         minLines = if (singleLine) 1 else 3,
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        modifier = modifier.fillMaxWidth()
+            .then(if (contentType != null) Modifier.semantics { this.contentType = contentType } else Modifier),
+        shape = MaterialTheme.shapes.medium,
+        textStyle = textStyle,
+        isError = isError,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            imeAction = imeAction,
+            capitalization = capitalization,
+            autoCorrectEnabled = autoCorrect,
+        ),
+        keyboardActions = keyboardActions,
         visualTransformation = visualTransformation,
-        supportingText = supportingText?.let { { Text(it) } },
+        supportingText = support?.let { { Text(it) } },
         trailingIcon = trailing,
         colors = OutlinedTextFieldDefaults.colors(
             unfocusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -314,7 +352,7 @@ fun EmptyState(icon: ImageVector, title: String, subtitle: String, modifier: Mod
 fun InfoCard(modifier: Modifier = Modifier, container: Color = MaterialTheme.colorScheme.surface, content: @Composable () -> Unit) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
         color = container,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) { Box(Modifier.padding(16.dp)) { content() } }
@@ -335,7 +373,7 @@ fun StatusBarIcons(onDark: Boolean) {
 }
 
 /**
- * Compact vertical coupon for three-per-row grids: striped brand band, logo on the band's edge,
+ * Compact vertical coupon for two-per-row grids: striped brand band, logo on the band's edge,
  * a NEW ribbon for deals under a day old, offer, price pill and a countdown that turns red near expiry.
  */
 @Composable
@@ -349,11 +387,11 @@ fun MiniCoupon(listing: Listing, onClick: () -> Unit, modifier: Modifier = Modif
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 2.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-        modifier = modifier.height(196.dp).pressScale(interaction, 0.94f),
+        modifier = modifier.heightIn(min = 196.dp).pressScale(interaction, 0.94f),
     ) {
         Column {
             Box(Modifier.fillMaxWidth().height(52.dp)) {
@@ -370,7 +408,7 @@ fun MiniCoupon(listing: Listing, onClick: () -> Unit, modifier: Modifier = Modif
                     Text(
                         "NEW", style = MaterialTheme.typography.labelSmall, color = tint,
                         modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                            .clip(RoundedCornerShape(50)).background(Color.White).padding(horizontal = 6.dp, vertical = 1.dp),
+                            .clip(CircleShape).background(Color.White).padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                 }
                 if (listing.official || listing.verified) {
@@ -379,7 +417,8 @@ fun MiniCoupon(listing: Listing, onClick: () -> Unit, modifier: Modifier = Modif
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            if (listing.official) Icons.Filled.Star else Icons.Filled.CheckCircle, null,
+                            if (listing.official) Icons.Filled.Star else Icons.Filled.CheckCircle,
+                            if (listing.official) "Official brand voucher" else "Verified seller",
                             tint = if (listing.official) MaterialTheme.colorScheme.primary else LocalExtraColors.current.success,
                             modifier = Modifier.size(14.dp),
                         )
@@ -391,30 +430,29 @@ fun MiniCoupon(listing: Listing, onClick: () -> Unit, modifier: Modifier = Modif
                 Modifier.padding(start = 10.dp).graphicsLayer { translationY = -20.dp.toPx() }
                     .size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface).padding(2.dp),
             ) { BrandLogo(listing.brandName, listing.brandLogoUrl, listing.brandColor, 36.dp) }
-            Column(
-                Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, bottom = 10.dp).graphicsLayer { translationY = -14.dp.toPx() },
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column {
-                    Text(
-                        listing.brandName, style = MaterialTheme.typography.labelMedium, color = tint,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(listing.title, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                Column {
-                    Text(
-                        if (left <= 0) "Expired" else shortLeft(left),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        formatPrice(listing.price), style = MaterialTheme.typography.titleSmall, color = Color.White,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)
-                            .padding(horizontal = 10.dp, vertical = 3.dp),
-                    )
-                }
+            // Top and bottom groups with a flexible gap: fills the 196dp minimum, grows with large text.
+            val lift = Modifier.padding(horizontal = 10.dp).graphicsLayer { translationY = -14.dp.toPx() }
+            Column(lift) {
+                Text(
+                    listing.brandName, style = MaterialTheme.typography.labelMedium, color = tint,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(listing.title, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(Spacing.sm))
+            Spacer(Modifier.weight(1f))
+            Column(lift.padding(bottom = 10.dp)) {
+                Text(
+                    if (left <= 0) "Expired" else shortLeft(left),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    formatPrice(listing.price), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                )
             }
         }
     }
@@ -433,25 +471,125 @@ private fun shortLeft(millis: Long): String {
 /** Shown when something couldn't load; [onRetry] tries again. */
 @Composable
 fun ErrorState(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-        InfoCard {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                SecondaryButton("Retry", onClick = onRetry)
-            }
-        }
+    StatusMessage(
+        icon = Icons.Filled.Warning,
+        iconTint = MaterialTheme.colorScheme.error,
+        title = "Couldn't load this",
+        message = message,
+        modifier = modifier,
+    ) {
+        PrimaryButton("Try again", onClick = onRetry)
     }
 }
 
 /** Shown when the thing the user opened no longer exists. */
 @Composable
 fun NotFoundState(message: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-        InfoCard {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(message, style = MaterialTheme.typography.bodyMedium)
-                SecondaryButton("Back", onClick = onBack)
-            }
+    StatusMessage(
+        icon = Icons.Filled.Search,
+        iconTint = MaterialTheme.colorScheme.primary,
+        title = "Not found",
+        message = message,
+        modifier = modifier,
+    ) {
+        SecondaryButton("Go back", onClick = onBack)
+    }
+}
+
+/** Centred icon, title, explanation and one action. Shared by error and not-found states. */
+@Composable
+private fun StatusMessage(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier,
+    action: @Composable () -> Unit,
+) {
+    Box(modifier.fillMaxSize().padding(Spacing.xl), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.widthIn(max = 360.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier.size(64.dp).clip(CircleShape).background(iconTint.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(icon, null, tint = iconTint, modifier = Modifier.size(28.dp)) }
+            Spacer(Modifier.height(Spacing.lg))
+            Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(Spacing.xs))
+            Text(
+                message, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(Spacing.xl))
+            action()
         }
     }
+}
+
+/**
+ * Two-button confirmation used across the app so every dialog shares one look:
+ * surface background, optional icon, and an error-coloured confirm when [destructive].
+ */
+@Composable
+fun ConfirmDialog(
+    title: String,
+    text: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    dismissLabel: String = "Cancel",
+    icon: ImageVector? = null,
+    destructive: Boolean = false,
+) {
+    val accent = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = icon?.let { { Icon(it, null, tint = accent) } },
+        title = { Text(title, textAlign = if (icon != null) TextAlign.Center else TextAlign.Start) },
+        text = { Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surface,
+        confirmButton = {
+            TextButton(onClick = onConfirm, colors = ButtonDefaults.textButtonColors(contentColor = accent)) {
+                Text(confirmLabel, style = MaterialTheme.typography.labelLarge)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
+                Text(dismissLabel, style = MaterialTheme.typography.labelLarge)
+            }
+        },
+    )
+}
+
+/**
+ * UPI ID input whose helper line explains why the save button is still disabled:
+ * a format hint while empty or incomplete, an error once an "@" is typed but the handle is invalid.
+ */
+@Composable
+fun UpiTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    onDone: () -> Unit = {},
+) {
+    val valid = UpiPattern.matches(value)
+    val invalidHandle = value.contains('@') && !valid
+    AppTextField(
+        value, onValueChange, label, modifier,
+        keyboardType = KeyboardType.Email,
+        imeAction = ImeAction.Done,
+        keyboardActions = KeyboardActions(onDone = { if (valid) onDone() }),
+        autoCorrect = false,
+        supportingText = when {
+            valid -> "Looks good. We'll check it with your bank."
+            value.isBlank() -> "Enter your UPI ID to continue, e.g. yourname@okaxis"
+            else -> "Add the @bank part, e.g. yourname@okaxis or 98xxxxxx@ybl"
+        },
+        isError = invalidHandle,
+        errorText = "That doesn't look like a UPI ID. Use letters, numbers and dots, then @bank",
+    )
 }

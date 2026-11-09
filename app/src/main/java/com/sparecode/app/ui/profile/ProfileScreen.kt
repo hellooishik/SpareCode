@@ -1,5 +1,6 @@
 package com.sparecode.app.ui.profile
 
+import com.sparecode.app.ui.components.ConfirmDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -79,6 +81,7 @@ import com.sparecode.app.ui.components.pressScale
 import com.sparecode.app.ui.formatPrice
 import com.sparecode.app.ui.theme.LocalExtraColors
 import com.sparecode.app.ui.theme.Tangerine
+import com.sparecode.app.ui.theme.TangerineDeep
 
 @Composable
 fun ProfileScreen(
@@ -149,7 +152,7 @@ fun ProfileScreen(
                 myListings.isNotEmpty() -> "${myListings.size} coupon${if (myListings.size == 1) "" else "s"} listed"
                 else -> "Turn unused coupons into cash"
             },
-            Brush.linearGradient(listOf(Tangerine, Color(0xFFE5532A))),
+            Brush.linearGradient(listOf(Tangerine, TangerineDeep)),
             Modifier.enterUp(2), onSell,
         )
 
@@ -208,26 +211,25 @@ fun ProfileScreen(
     }
 
     if (confirmSignOut) {
-        AlertDialog(
-            onDismissRequest = { confirmSignOut = false },
-            title = { Text("Sign out?") },
-            text = { Text("You can sign back in any time to see your coupons.") },
-            confirmButton = { TextButton(onClick = { confirmSignOut = false; onSignOut() }) { Text("Sign out") } },
-            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
+        ConfirmDialog(
+            title = "Sign out?",
+            text = "You can sign back in any time to see your coupons.",
+            confirmLabel = "Sign out",
+            onConfirm = { confirmSignOut = false; onSignOut() },
+            onDismiss = { confirmSignOut = false },
+            destructive = true,
         )
     }
 
     if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete your account?") },
-            text = { Text("Your unsold listings are removed and you're signed out. Records of completed orders are kept as required by law.") },
-            confirmButton = {
-                TextButton(onClick = { confirmDelete = false; vm.deleteAccount(onSignOut) }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        ConfirmDialog(
+            title = "Delete your account?",
+            text = "Your unsold listings are removed and you're signed out. Records of completed orders are kept as required by law.",
+            confirmLabel = "Delete account",
+            onConfirm = { confirmDelete = false; vm.deleteAccount(onSignOut) },
+            onDismiss = { confirmDelete = false },
+            icon = Icons.Filled.Delete,
+            destructive = true,
         )
     }
 }
@@ -276,11 +278,11 @@ private fun Avatar(name: String, photoUrl: String, uploading: Boolean, onEdit: (
             Modifier.size(76.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
             contentAlignment = Alignment.Center,
         ) {
-            Text(name.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            Text(name.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onPrimary)
             if (photoUrl.isNotBlank()) {
                 AsyncImage(photoUrl, contentDescription = "Profile photo", contentScale = ContentScale.Crop, modifier = Modifier.size(76.dp))
             }
-            if (uploading) CircularProgressIndicator(Modifier.size(76.dp), color = Color.White, strokeWidth = 3.dp)
+            if (uploading) CircularProgressIndicator(Modifier.size(76.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 3.dp)
         }
         Box(
             Modifier.align(Alignment.BottomEnd).size(26.dp).clip(CircleShape)
@@ -298,8 +300,8 @@ private fun BigAction(icon: ImageVector, title: String, subtitle: String, brush:
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(28.dp),
-        modifier = modifier.fillMaxWidth().height(132.dp).pressScale(interaction),
+        shape = MaterialTheme.shapes.extraLarge,
+        modifier = modifier.fillMaxWidth().heightIn(min = 132.dp).pressScale(interaction),
     ) {
         Box(Modifier.background(brush).padding(22.dp)) {
             Column(Modifier.align(Alignment.CenterStart)) {
@@ -319,7 +321,7 @@ private fun BigAction(icon: ImageVector, title: String, subtitle: String, brush:
 private fun Section(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) { Column { content() } }

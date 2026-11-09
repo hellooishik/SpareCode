@@ -108,17 +108,26 @@ class MarketViewModel(
         viewModelScope.launch {
             _busy.value = true
             var orderId: String? = null
+            var finalError: Throwable? = null
             for (attempt in 0 until 3) {
-                orderId = runCatching { market.confirmPayment(result.orderId, result.paymentId, result.signature) }.getOrNull()
-                if (orderId != null) break
+                try {
+                    orderId = market.confirmPayment(result.orderId, result.paymentId, result.signature)
+                    break
+                } catch (e: Exception) {
+                    // Only network/server hiccups are worth retrying. Anything else (sold to someone
+                    // else and refunded, bad signature) is a final answer the buyer needs to see.
+                    if (!isTransient(e)) { finalError = e; break }
+                }
                 if (attempt < 2) delay(1_000L shl attempt)
             }
             _busy.value = false
-            if (orderId != null) {
-                _message.value = "Payment successful. Your code is ready"
-                _purchased.send(Purchase(orderId))
-            } else {
-                paymentPending(result.listingId)
+            when {
+                orderId != null -> {
+                    _message.value = "Payment successful. Your code is ready"
+                    _purchased.send(Purchase(orderId))
+                }
+                finalError != null -> _message.value = friendly(finalError)
+                else -> paymentPending(result.listingId)
             }
         }
     }
@@ -291,6 +300,11 @@ class MarketViewModel(
                 .onFailure { _message.value = friendly(it) }
         }
     }
+
+    private fun isTransient(e: Throwable) = e is FirebaseFunctionsException && e.code in setOf(
+        FirebaseFunctionsException.Code.UNAVAILABLE, FirebaseFunctionsException.Code.DEADLINE_EXCEEDED,
+        FirebaseFunctionsException.Code.INTERNAL, FirebaseFunctionsException.Code.UNKNOWN,
+    ) || e is java.io.IOException
 
     private fun friendly(e: Throwable) = when {
         e is FirebaseFunctionsException && e.code == FirebaseFunctionsException.Code.UNAVAILABLE ||

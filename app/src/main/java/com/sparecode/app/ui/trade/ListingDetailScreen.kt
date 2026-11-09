@@ -1,5 +1,7 @@
 package com.sparecode.app.ui.trade
 
+import androidx.compose.material.icons.filled.Delete
+import com.sparecode.app.ui.components.ConfirmDialog
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -93,7 +95,7 @@ fun ListingDetailScreen(vm: MarketViewModel, id: String, onRemoved: () -> Unit, 
         ) {
             Surface(
                 modifier = Modifier.enterUp(0),
-                shape = RoundedCornerShape(28.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
@@ -166,14 +168,14 @@ fun ListingDetailScreen(vm: MarketViewModel, id: String, onRemoved: () -> Unit, 
     }
 
     if (confirmRemove) {
-        AlertDialog(
-            onDismissRequest = { confirmRemove = false },
-            title = { Text("Remove this listing?") },
-            text = { Text("Buyers won't see it any more.") },
-            confirmButton = {
-                TextButton(onClick = { confirmRemove = false; vm.removeListing(id, onRemoved) }) { Text("Remove") }
-            },
-            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
+        ConfirmDialog(
+            title = "Remove this listing?",
+            text = "Buyers won't see it any more.",
+            confirmLabel = "Remove",
+            onConfirm = { confirmRemove = false; vm.removeListing(id, onRemoved) },
+            onDismiss = { confirmRemove = false },
+            icon = Icons.Filled.Delete,
+            destructive = true,
         )
     }
 }

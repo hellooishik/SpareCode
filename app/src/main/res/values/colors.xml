@@ -2,4 +2,5 @@
 <resources>
     <color name="brand_violet">#FF5B3DF5</color>
     <color name="paper">#FFF7F6FB</color>
+    <color name="night_bg">#FF0F0D1C</color>
 </resources>

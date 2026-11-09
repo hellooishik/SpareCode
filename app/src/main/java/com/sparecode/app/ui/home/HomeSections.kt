@@ -1,5 +1,7 @@
 package com.sparecode.app.ui.home
 
+import com.sparecode.app.ui.theme.VioletNight
+import com.sparecode.app.ui.components.reducedMotion
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -75,9 +77,11 @@ import kotlin.math.sin
 /** Animated "aurora": soft glowing blobs drifting over the hero gradient. */
 @Composable
 fun BoxScope.AuroraGlow() {
-    val t by rememberInfiniteTransition(label = "aurora").animateFloat(
+    val reduced = reducedMotion()
+    val drift by rememberInfiniteTransition(label = "aurora").animateFloat(
         0f, (2 * Math.PI).toFloat(), infiniteRepeatable(tween(14000, easing = LinearEasing)), label = "auroraT",
     )
+    val t = if (reduced) 0f else drift
     Canvas(Modifier.matchParentSize()) {
         val w = size.width
         val h = size.height
@@ -140,8 +144,8 @@ private fun FeaturedCard(listing: Listing, modifier: Modifier, onClick: () -> Un
     val countdown = rememberCountdown(listing.expiresAt.toDate().time)
     val interaction = remember { MutableInteractionSource() }
     Box(
-        modifier.fillMaxWidth().height(210.dp).pressScale(interaction).clip(RoundedCornerShape(28.dp))
-            .background(Brush.linearGradient(listOf(tint, tint.copy(alpha = 0.75f), Color(0xFF2A1F66))))
+        modifier.fillMaxWidth().height(210.dp).pressScale(interaction).clip(MaterialTheme.shapes.extraLarge)
+            .background(Brush.linearGradient(listOf(tint, tint.copy(alpha = 0.75f), VioletNight)))
             .clickable(interaction, indication = null, onClick = onClick),
     ) {
         // Big faint coupon-ticket notches give it a voucher feel.
@@ -173,7 +177,7 @@ private fun FeaturedCard(listing: Listing, modifier: Modifier, onClick: () -> Un
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White).padding(horizontal = 14.dp, vertical = 4.dp),
                 )
                 Spacer(Modifier.width(10.dp))
-                PulsingDot(Color.White, 5.dp)
+                PulsingDot(Color.White, 5.dp, animated = false)
                 Text(" $countdown", style = MaterialTheme.typography.labelLarge, color = Color.White, modifier = Modifier.weight(1f))
                 Box(
                     Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)),
@@ -207,9 +211,8 @@ fun categoryStats(listings: List<Listing>, endingWindowMillis: Long): Map<String
 /** Bento grid of categories: one tall tile, two stacked, then a row of three. */
 @Composable
 fun CategoryBento(stats: Map<String, CategoryStat>, onPick: (String) -> Unit) {
-    val sheen by rememberInfiniteTransition(label = "bentoSheen").animateFloat(
-        -1f, 2f, infiniteRepeatable(tween(3200, easing = LinearEasing)), label = "sheenX",
-    )
+    // Static light sweep; the home screen keeps motion to the header and the "Ending soon" dot.
+    val sheen = 0.35f
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.height(232.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             BentoTile("Food", stats["Food"], 54.dp, large = true, sheen, Modifier.weight(1.1f).fillMaxHeight().enterUp(0), onPick)
@@ -241,8 +244,8 @@ private fun BentoTile(
     val interaction = remember { MutableInteractionSource() }
     val s = stat ?: CategoryStat()
     Box(
-        modifier.pressScale(interaction, 0.95f).clip(RoundedCornerShape(26.dp))
-            .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.72f), Color(0xFF2A1F66).copy(alpha = 0.55f))))
+        modifier.pressScale(interaction, 0.95f).clip(MaterialTheme.shapes.extraLarge)
+            .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.72f), VioletNight.copy(alpha = 0.55f))))
             .clickable(interaction, indication = null) { onPick(category) }
             .padding(if (compact) 12.dp else 14.dp),
     ) {
@@ -262,7 +265,7 @@ private fun BentoTile(
             Box(
                 Modifier.size(iconSize + 14.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center,
-            ) { CategoryIcon(category, size = iconSize, color = Color.White) }
+            ) { CategoryIcon(category, size = iconSize, color = Color.White, animate = false) }
             Spacer(Modifier.weight(1f))
             if (s.endingSoon > 0 && !compact) {
                 Text(

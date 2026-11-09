@@ -1,5 +1,6 @@
 package com.sparecode.app.ui.profile
 
+import com.sparecode.app.ui.components.UpiTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,9 +57,10 @@ fun PayoutScreen(vm: MarketViewModel, brandId: String?, onDone: () -> Unit) {
                 }
             }
         }
-        AppTextField(
+        UpiTextField(
             upi, { upi = it.trim().lowercase() }, if (current?.isSet == true) "New UPI ID" else "UPI ID",
-            Modifier.enterUp(3), keyboardType = KeyboardType.Email, supportingText = "e.g. yourname@okaxis or 98xxxxxx@ybl",
+            Modifier.enterUp(3),
+            onDone = { if (!busy) vm.registerUpi(upi, brandId, onDone) },
         )
         PrimaryButton(
             "Save UPI ID", loading = busy, enabled = UpiPattern.matches(upi),

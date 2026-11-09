@@ -7,10 +7,12 @@ val VioletDeep = Color(0xFF3A22C4)
 val VioletSoft = Color(0xFFECE8FF)
 val VioletLight = Color(0xFFC4B8FF)
 val VioletNight = Color(0xFF2A1F66)
+val VioletBright = Color(0xFF6E52FF)
 
 val Tangerine = Color(0xFFFF7A45)
 val TangerineSoft = Color(0xFFFFE6DB)
 val TangerineDark = Color(0xFF6B2A0F)
+val TangerineDeep = Color(0xFFE5532A)
 
 val Mint = Color(0xFF14B88A)
 val MintSoft = Color(0xFFD9F6EC)
@@ -28,3 +30,6 @@ val NightMuted = Color(0xFFA19DB8)
 val NightOutline = Color(0xFF332E52)
 
 val Danger = Color(0xFFE5484D)
+
+/** Heart / like accent. Same hue as Danger but semantically separate. */
+val Love = Danger

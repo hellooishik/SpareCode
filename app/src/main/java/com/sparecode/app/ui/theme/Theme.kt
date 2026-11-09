@@ -71,12 +71,28 @@ val LocalExtraColors = staticCompositionLocalOf {
     ExtraColors(Violet, VioletDeep, Mint, MintSoft)
 }
 
+/**
+ * Corner scale, one step per role: small for chips and thumbnails, medium for inputs and list rows,
+ * large for cards, extraLarge for hero cards and sheets. Pills use CircleShape / 50%.
+ */
 private val AppShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp),
 )
+
+/** 4dp-based spacing scale. Prefer these over raw dp for padding and gaps. */
+object Spacing {
+    val xxs = 2.dp
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 24.dp
+    val xxl = 32.dp
+}
 
 @Composable
 fun SpareCodeTheme(
