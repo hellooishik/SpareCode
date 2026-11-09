@@ -12,9 +12,9 @@ export const deleteAccount = onCall(async (req) => {
   const uid = requireAuth(req);
   const userRef = users.doc(uid);
   // From here startCheckout refuses this seller's listings, so none can get reserved under us.
-  await userRef.set({deleting: true}, {merge: true});
+  await userRef.set({deleting: true, deletingAt: FieldValue.serverTimestamp()}, {merge: true});
   const abort = async (message: string) => {
-    await userRef.update({deleting: FieldValue.delete()}).catch(() => undefined);
+    await userRef.update({deleting: FieldValue.delete(), deletingAt: FieldValue.delete()}).catch(() => undefined);
     throw new HttpsError("failed-precondition", message);
   };
   const [bought, sold] = await Promise.all([

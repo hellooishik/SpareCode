@@ -139,25 +139,12 @@ class MarketRepository(
     }
 
     /**
-     * Saves where the seller (or brand) gets paid, straight to their profile so it works even
-     * before the server is live, then asks the server to verify it with Razorpay if it can.
-     * Returns "active" once verified, otherwise "unverified".
+     * Saves where the seller (or brand) gets paid. Only the server may write payout details, so it
+     * can validate the UPI ID with Razorpay first. Returns "active" once verified, otherwise "unverified".
      */
-    suspend fun registerPayoutUpi(uid: String, upiId: String, brandId: String? = null): String {
-        val ref = if (brandId != null) db.collection("brands").document(brandId) else db.collection("users").document(uid)
-        ref.set(
-            mapOf(
-                "payout" to mapOf(
-                    "method" to "upi", "upiId" to upiId, "name" to null, "status" to "unverified",
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            ),
-            SetOptions.merge(),
-        ).await()
-        return runCatching {
-            call("registerPayoutUpi", "upiId" to upiId, "brandId" to brandId)["status"] as? String
-        }.getOrNull() ?: "unverified"
-    }
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun registerPayoutUpi(uid: String, upiId: String, brandId: String? = null): String =
+        call("registerPayoutUpi", "upiId" to upiId, "brandId" to brandId)["status"] as? String ?: "unverified"
 
     /** Saves a partner application for the SpareCode team to review. */
     suspend fun applyBrandPartner(uid: String, form: PartnerForm) {

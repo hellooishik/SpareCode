@@ -3,7 +3,7 @@ import {FieldValue, Timestamp} from "firebase-admin/firestore";
 import {HttpsError, onCall, onRequest} from "firebase-functions/v2/https";
 import {
   CHECKOUT_MIN_EXPIRY_MS, HOLD_MS, Listing, ListingStatus, Order, OrderStatus, PLATFORM_FEE_PERCENT, PayoutStatus,
-  RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, RESERVATION_MS, db, listings, orders, rateLimit,
+  DELETING_STALE_MS, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, RESERVATION_MS, RESOLVING_STALE_MS, db, listings, orders, rateLimit,
   requireAdmin, requireAuth, text, users,
 } from "./common";
 import {payoutToSeller, releaseOrder} from "./payouts";
@@ -30,7 +30,8 @@ function assertBuyable(listing: Listing | undefined, buyerId: string, now: numbe
 }
 
 function assertSellerActive(seller: FirebaseFirestore.DocumentData | undefined) {
-  if (seller?.deleting === true) throw new HttpsError("failed-precondition", "This coupon is no longer available");
+  const since = (seller?.deletingAt as Timestamp | undefined)?.toMillis() ?? 0;
+  if (seller?.deleting === true && since > Date.now() - DELETING_STALE_MS) throw new HttpsError("failed-precondition", "This coupon is no longer available");
 }
 
 export const startCheckout = onCall({secrets}, async (req) => {
@@ -189,6 +190,8 @@ export const razorpayWebhook = onRequest({secrets: [RAZORPAY_KEY_SECRET, RAZORPA
       tx.update(ref, payoutResult === PayoutStatus.PAID ? {payoutStatus: payoutResult, payoutId: payout.id} : {
         // That attempt's idempotency key is spent; the scheduled job retries with the next one.
         payoutStatus: payoutResult, payoutId: null, payoutAttempts: (order.payoutAttempts ?? 0) + 1,
+        // Lets payoutToSeller see this result if it lands before its own write.
+        lastFailedPayoutId: payout.id,
       });
     });
   }
@@ -256,16 +259,26 @@ export const resolveDispute = onCall({secrets}, async (req) => {
   const order = await db.runTransaction(async (tx) => {
     const order = (await tx.get(ref)).data() as Order | undefined;
     if (!order) throw new HttpsError("not-found", "Order not found");
-    if (order.status !== OrderStatus.DISPUTED) throw new HttpsError("failed-precondition", "Order is not disputed");
-    tx.update(ref, {status: OrderStatus.RESOLVING});
+    // A claim older than RESOLVING_STALE_MS means the last attempt crashed mid-way; take it over.
+    const stale = order.status === OrderStatus.RESOLVING &&
+      (order.resolvingAt?.toMillis() ?? 0) < Date.now() - RESOLVING_STALE_MS;
+    if (order.status !== OrderStatus.DISPUTED && !stale) {
+      throw new HttpsError("failed-precondition", "Order is not disputed");
+    }
+    // Once money has gone back to the buyer the seller can never be paid for this order.
+    if (!shouldRefund && order.refundId) throw new HttpsError("failed-precondition", "Order was already refunded");
+    tx.update(ref, {status: OrderStatus.RESOLVING, resolvingAt: FieldValue.serverTimestamp()});
     return order;
   });
 
   try {
     if (shouldRefund) {
       if (!order.refundId) {
-        const res = await refund(order.paymentId);
-        await ref.update({refundId: res.id});
+        // A refund that timed out may still have gone through; don't ask Razorpay twice.
+        const payment = await rzp<RazorpayPayment & {amount_refunded?: number}>("GET", `/v1/payments/${order.paymentId}`);
+        const refundId = (payment.amount_refunded ?? 0) >= payment.amount ?
+          `already-refunded:${order.paymentId}` : (await refund(order.paymentId)).id;
+        await ref.update({refundId});
       }
       await ref.update({status: OrderStatus.REFUNDED, payoutStatus: PayoutStatus.REFUNDED});
     } else {

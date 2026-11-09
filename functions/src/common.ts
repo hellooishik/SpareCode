@@ -21,6 +21,10 @@ export const MIN_LISTING_EXPIRY_MS = 72 * 60 * 60 * 1000;
 /** Checkout refuses coupons that would expire before the hold ends (plus an hour of slack). */
 export const CHECKOUT_MIN_EXPIRY_MS = HOLD_MS + 60 * 60 * 1000;
 export const MAX_PAYOUT_ATTEMPTS = 5;
+/** A dispute stuck in RESOLVING longer than this (crashed mid-way) can be resolved again. */
+export const RESOLVING_STALE_MS = 10 * 60 * 1000;
+/** A deleteAccount that crashed leaves `deleting` set; ignore it after this long. */
+export const DELETING_STALE_MS = 60 * 60 * 1000;
 
 export const ListingStatus = {ACTIVE: "ACTIVE", RESERVED: "RESERVED", SOLD: "SOLD", REMOVED: "REMOVED"} as const;
 export const OrderStatus = {
@@ -107,6 +111,9 @@ export interface Order {
   /** Payout attempts whose idempotency key is used up (failed for sure). The next key is `${orderId}-${n + 1}`. */
   payoutAttempts?: number;
   refundId?: string | null;
+  resolvingAt?: Timestamp;
+  /** Set by the webhook when a payout fails, so a late payoutToSeller write doesn't hide it. */
+  lastFailedPayoutId?: string;
   disputeReason: string | null;
   createdAt: Timestamp;
   releaseAt: Timestamp;

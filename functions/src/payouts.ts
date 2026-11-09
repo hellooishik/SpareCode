@@ -59,6 +59,16 @@ export async function payoutToSeller(orderId: string) {
   // can't pay twice.
   const attempt = (order.payoutAttempts ?? 0) + 1;
   try {
+    // A payout may already exist for this order (an earlier attempt that timed out, or one made
+    // under the old orderId-only key before retries existed). Adopt it rather than paying twice.
+    const existing = await rzp<{items?: {id: string; status?: string}[]}>(
+      "GET", `/v1/payouts?account_number=${RAZORPAYX_ACCOUNT_NUMBER.value()}&reference_id=${encodeURIComponent(orderId)}`,
+    );
+    const live = existing.items?.find((p) => !DEAD_PAYOUT.includes(p.status ?? ""));
+    if (live) {
+      await recordPayout(ref, live.id, live.status === "processed" ? PayoutStatus.PAID : PayoutStatus.PROCESSING);
+      return;
+    }
     const payout = await ensureFundAccount(payee, saved, "SpareCode seller");
     const res = await rzp<{id: string; status?: string}>("POST", "/v1/payouts", {
       account_number: RAZORPAYX_ACCOUNT_NUMBER.value(),
@@ -71,15 +81,29 @@ export async function payoutToSeller(orderId: string) {
       reference_id: orderId,
       narration: "SpareCode sale",
     }, {"X-Payout-Idempotency": `${orderId}-${attempt}`});
-    if (["failed", "rejected", "reversed"].includes(res.status ?? "")) {
+    if (DEAD_PAYOUT.includes(res.status ?? "")) {
       throw new RazorpayError(400, {error: {description: `Payout ${res.id} ${res.status}`}});
     }
-    await ref.update({payoutId: res.id, payoutStatus: PayoutStatus.PROCESSING});
+    await recordPayout(ref, res.id, PayoutStatus.PROCESSING);
   } catch (e) {
     logger.error("Payout failed", {orderId, attempt, error: String(e)});
     const definite = e instanceof RazorpayError && e.status >= 400 && e.status < 500;
     await ref.update({payoutStatus: PayoutStatus.FAILED, payoutId: null, ...(definite ? {payoutAttempts: attempt} : {})});
   }
+}
+
+const DEAD_PAYOUT = ["failed", "rejected", "reversed", "cancelled"];
+
+/**
+ * Notes a payout on the order, unless the webhook already reported this payout's result
+ * (it can arrive before we get here) — then that result stands.
+ */
+async function recordPayout(ref: DocumentReference, payoutId: string, status: string) {
+  await db.runTransaction(async (tx) => {
+    const order = (await tx.get(ref)).data() as Order | undefined;
+    if (!order || order.payoutId === payoutId || order.lastFailedPayoutId === payoutId) return;
+    tx.update(ref, {payoutId, payoutStatus: status});
+  });
 }
 
 /** HELD → RELEASED, then pays the seller. [check] can veto inside the transaction. */
