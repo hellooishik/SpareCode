@@ -18,6 +18,8 @@ object OrderStatus {
     const val HELD = "HELD"
     const val RELEASED = "RELEASED"
     const val DISPUTED = "DISPUTED"
+    /** Set by the server while a dispute is being settled. Statuses are plain strings, so unknown ones can't crash parsing. */
+    const val RESOLVING = "RESOLVING"
     const val REFUNDED = "REFUNDED"
 }
 

@@ -91,6 +91,8 @@ import com.sparecode.app.data.Categories
 import com.sparecode.app.data.Listing
 import com.sparecode.app.data.LocalAppConfig
 import com.sparecode.app.ui.MarketViewModel
+import com.sparecode.app.ui.UiState
+import com.sparecode.app.ui.components.ErrorState
 import com.sparecode.app.ui.components.BrandLogo
 import com.sparecode.app.ui.components.CountUpText
 import com.sparecode.app.ui.components.AiOrb
@@ -129,6 +131,7 @@ fun HomeScreen(
     onSell: () -> Unit,
 ) {
     val loaded by vm.listings.collectAsStateWithLifecycle()
+    val loadState by vm.listingsState.collectAsStateWithLifecycle()
     val brands by vm.brands.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
     val listings = loaded.orEmpty()
@@ -176,6 +179,10 @@ fun HomeScreen(
             Header(vm.displayName, profile?.photoUrl.orEmpty(), listings.size, endingSoon.size, onOpenProfile, onOpenAi)
         }
 
+        (loadState as? UiState.Error)?.let { e ->
+            item(key = "error") { ErrorState(e.message, e.retry) }
+            return@LazyColumn
+        }
         if (loaded == null) {
             item(key = "loading") { LoadingSkeleton() }
             return@LazyColumn

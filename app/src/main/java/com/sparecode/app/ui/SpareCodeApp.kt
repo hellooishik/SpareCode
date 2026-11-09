@@ -2,6 +2,7 @@ package com.sparecode.app.ui
 
 import android.net.Uri
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -68,7 +69,7 @@ private const val Home = "home"
 private val Headerless = setOf(Home, "reels")
 
 private val Titles = mapOf(
-    "ai" to "SpareCode AI", "profile" to "Profile", "purchases" to "Buy", "selling" to "Sell", "sell" to "Sell a coupon",
+    "ai" to "SpareCode AI", "profile" to "Profile", "purchases" to "My purchases", "selling" to "My listings", "sell" to "Sell a coupon",
     "listing" to "Coupon", "order" to "Your coupon", "brand" to "Brand",
     "payout" to "UPI payouts", "partner" to "Brand partners",
 )
@@ -110,6 +111,7 @@ private fun MainScreen(onSignOut: () -> Unit, vm: MarketViewModel = viewModel())
     val snackbar = remember { SnackbarHostState() }
     val message by vm.message.collectAsStateWithLifecycle()
     val activity = LocalActivity.current
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val themeColor = "#5B3DF5"
 
     // Home and reels manage their own status bar colours.
@@ -119,11 +121,14 @@ private fun MainScreen(onSignOut: () -> Unit, vm: MarketViewModel = viewModel())
         message?.let { snackbar.showSnackbar(it); vm.messageShown() }
     }
     LaunchedEffect(Unit) {
-        vm.checkoutRequests.collect { session -> activity?.let { RazorpayCheckout.open(it, session, themeColor) } }
+        vm.checkoutRequests.collect { session ->
+            if (activity != null) RazorpayCheckout.open(activity, session, themeColor)
+            else vm.showMessage("Couldn't open payment. Please try again.")
+        }
     }
     LaunchedEffect(Unit) {
-        vm.purchased.collect { orderId ->
-            nav.navigate("order/$orderId") { popUpTo(Home) }
+        vm.purchased.collect { p ->
+            nav.navigate("order/${p.orderId}?pending=${p.pending}") { popUpTo(Home) }
         }
     }
 
@@ -133,7 +138,8 @@ private fun MainScreen(onSignOut: () -> Unit, vm: MarketViewModel = viewModel())
             if (!headerless) TopAppBar(
                 title = { Text(Titles[route].orEmpty(), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
-                    IconButton(onClick = { nav.popBackStack() }) {
+                    // Goes through the dispatcher so screens' BackHandlers (e.g. discard a draft) apply here too.
+                    IconButton(onClick = { backDispatcher?.onBackPressed() ?: nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -210,13 +216,25 @@ private fun MainScreen(onSignOut: () -> Unit, vm: MarketViewModel = viewModel())
                 "sell?brandId={brandId}",
                 arguments = listOf(navArgument("brandId") { type = NavType.StringType; nullable = true }),
             ) { entry ->
-                SellScreen(vm, presetBrandId = entry.arguments?.getString("brandId"), onListed = { nav.showSelling() })
+                SellScreen(
+                    vm, presetBrandId = entry.arguments?.getString("brandId"),
+                    onListed = { nav.showSelling() }, onDiscard = { nav.popBackStack() },
+                )
             }
             composable("listing/{id}") { entry ->
-                ListingDetailScreen(vm, entry.arguments?.getString("id").orEmpty(), onRemoved = { nav.popBackStack() })
+                ListingDetailScreen(
+                    vm, entry.arguments?.getString("id").orEmpty(),
+                    onRemoved = { nav.popBackStack() }, onBack = { nav.popBackStack() },
+                )
             }
-            composable("order/{id}") { entry ->
-                OrderScreen(vm, entry.arguments?.getString("id").orEmpty())
+            composable(
+                "order/{id}?pending={pending}",
+                arguments = listOf(navArgument("pending") { type = NavType.BoolType; defaultValue = false }),
+            ) { entry ->
+                OrderScreen(
+                    vm, entry.arguments?.getString("id").orEmpty(),
+                    pending = entry.arguments?.getBoolean("pending") == true, onBack = { nav.popBackStack() },
+                )
             }
             composable("brand/{id}") { entry ->
                 BrandScreen(vm, entry.arguments?.getString("id").orEmpty(), onOpenListing = { nav.navigate("listing/$it") })

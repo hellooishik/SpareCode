@@ -35,13 +35,14 @@ class AuthRepository(
             ?: error("Sign up failed")
         user.updateProfile(userProfileChangeRequest { displayName = name }).await()
         user.sendEmailVerification()
-        ensureProfile(user, name)
+        // Also retried on every sign-in, so a failure here doesn't leave the account without a profile.
+        runCatching { ensureProfile(name) }
     }
 
     suspend fun signInWithGoogle(idToken: String) {
-        val user = auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await().user
+        auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await().user
             ?: error("Google sign in failed")
-        ensureProfile(user, user.displayName.orEmpty())
+        runCatching { ensureProfile() }
     }
 
     suspend fun sendPasswordReset(email: String) {
@@ -54,12 +55,22 @@ class AuthRepository(
 
     fun signOut() = auth.signOut()
 
-    private suspend fun ensureProfile(user: FirebaseUser, name: String) {
+    /**
+     * Creates the signed-in user's profile if it's missing. Safe to call repeatedly. The fields
+     * match the create rule in firestore.rules (profileOnly: name ≤ 100 chars, no other keys).
+     */
+    suspend fun ensureProfile(name: String = auth.currentUser?.displayName.orEmpty()) {
+        val user = auth.currentUser ?: return
         val ref = db.collection("users").document(user.uid)
-        if (ref.get().await().exists()) return
+        val existing = ref.get().await()
+        if (existing.exists()) {
+            // A sign-in can create the profile before sign up has saved the name.
+            if (name.isNotBlank() && existing.getString("name").isNullOrBlank()) ref.update("name", name.take(100)).await()
+            return
+        }
         ref.set(
             mapOf(
-                "name" to name,
+                "name" to name.take(100),
                 "email" to user.email.orEmpty(),
                 "photoUrl" to user.photoUrl?.toString().orEmpty(),
                 "createdAt" to Timestamp.now(),

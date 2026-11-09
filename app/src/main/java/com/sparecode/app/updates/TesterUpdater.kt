@@ -1,5 +1,6 @@
 package com.sparecode.app.updates
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -10,8 +11,10 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.sparecode.app.BuildConfig
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,12 +49,7 @@ private data class TestRelease(
  * opens on the new build. Play builds skip all of this; Play handles their updates.
  */
 class TesterUpdater(private val activity: ComponentActivity) {
-    private val _state = MutableStateFlow<UpdateState>(UpdateState.None)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
-
-    private var latest: TestRelease? = null
-    private var skippedVersion = -1
-    private var download: Job? = null
 
     /** Call when the app comes to the front. Never throws. */
     fun check() {
@@ -86,11 +84,13 @@ class TesterUpdater(private val activity: ComponentActivity) {
             return
         }
         if (download?.isActive == true) return
-        download = activity.lifecycleScope.launch {
+        // Process-scoped, so rotating the screen doesn't cancel the download; the new Activity re-attaches to [state].
+        val app = activity.applicationContext
+        download = scope.launch {
             _state.value = UpdateState.Downloading(0f)
             try {
-                val apk = withContext(Dispatchers.IO) { downloadVerified(release) }
-                openInstaller(apk)
+                val apk = withContext(Dispatchers.IO) { downloadVerified(app, release) }
+                openInstaller(app, apk)
                 _state.value = UpdateState.None
             } catch (e: Exception) {
                 Log.w(Tag, "Update failed", e)
@@ -130,8 +130,8 @@ class TesterUpdater(private val activity: ComponentActivity) {
         )
     }
 
-    private suspend fun downloadVerified(release: TestRelease): File {
-        val dir = File(activity.cacheDir, "updates").apply { mkdirs() }
+    private suspend fun downloadVerified(context: Context, release: TestRelease): File {
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, "sparecode-${release.versionCode}.apk")
         val connection = get(checkNotNull(release.apkUrl))
@@ -166,9 +166,9 @@ class TesterUpdater(private val activity: ComponentActivity) {
         return file
     }
 
-    private fun openInstaller(apk: File) {
-        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", apk)
-        activity.startActivity(
+    private fun openInstaller(context: Context, apk: File) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
+        context.startActivity(
             Intent(Intent.ACTION_VIEW)
                 .setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -185,5 +185,12 @@ class TesterUpdater(private val activity: ComponentActivity) {
 
     private companion object {
         const val Tag = "TesterUpdater"
+
+        // Shared by every Activity instance for the life of the process.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val _state = MutableStateFlow<UpdateState>(UpdateState.None)
+        var latest: TestRelease? = null
+        var skippedVersion = -1
+        var download: Job? = null
     }
 }

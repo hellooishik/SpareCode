@@ -1,7 +1,9 @@
 package com.sparecode.app.ui.trade
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.Intent
+import android.os.PersistableBundle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,7 +26,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -43,6 +48,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sparecode.app.data.Order
 import com.sparecode.app.data.OrderStatus
 import com.sparecode.app.ui.MarketViewModel
+import com.sparecode.app.ui.UiState
+import com.sparecode.app.ui.components.ErrorState
+import com.sparecode.app.ui.components.NotFoundState
 import com.sparecode.app.ui.activity.payoutLabel
 import com.sparecode.app.ui.components.AppTextField
 import com.sparecode.app.ui.components.BrandLogo
@@ -53,21 +61,55 @@ import com.sparecode.app.ui.components.scrambledText
 import com.sparecode.app.ui.formatDateTime
 import com.sparecode.app.ui.formatPrice
 import com.sparecode.app.ui.theme.LocalExtraColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Date
 
 @Composable
-fun OrderScreen(vm: MarketViewModel, id: String) {
-    val order by remember(id) { vm.order(id) }.collectAsStateWithLifecycle(null)
-    val code by produceState<String?>(null, id) { value = vm.revealCode(id) }
+fun OrderScreen(vm: MarketViewModel, id: String, pending: Boolean, onBack: () -> Unit) {
+    // Bumped to re-read the order while a just-paid order is still being confirmed.
+    var reload by remember { mutableIntStateOf(0) }
+    val order by remember(id, reload) { vm.order(id) }.collectAsStateWithLifecycle(UiState.Loading)
+    val loaded = order is UiState.Data
+    var codeAttempt by remember { mutableIntStateOf(0) }
+    val codeState by produceState<UiState<String>>(UiState.Loading, id, loaded, codeAttempt) {
+        value = if (loaded) vm.revealCode(id) { codeAttempt++ } else UiState.Loading
+    }
+    val code = (codeState as? UiState.Data)?.value
+    val codeFailed = codeState is UiState.Error || codeState is UiState.NotFound
     val busy by vm.busy.collectAsStateWithLifecycle()
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var disputing by rememberSaveable { mutableStateOf(false) }
     var gifting by rememberSaveable { mutableStateOf(false) }
+    var confirmWorked by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
-    val item = order ?: return Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator()
+    if (pending && order == UiState.NotFound) {
+        // The order doesn't exist (or isn't readable) until the payment is confirmed. Check again shortly.
+        LaunchedEffect(reload) {
+            delay(5_000)
+            reload++
+        }
+    }
+    // Also covers the reloads, so the screen doesn't flash a spinner every few seconds.
+    if (pending && (order == UiState.NotFound || order == UiState.Loading && reload > 0)) {
+        return Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+            InfoCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Payment received. We're confirming it, your code will appear here shortly.")
+                }
+            }
+        }
+    }
+    val item = when (val state = order) {
+        is UiState.Data -> state.value
+        is UiState.Error -> return ErrorState(state.message, state.retry)
+        UiState.NotFound -> return NotFoundState("We couldn't find this order.", onBack)
+        UiState.Loading -> return Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
     }
     val isBuyer = item.buyerId == vm.currentUid
     val canRespond = isBuyer && item.status == OrderStatus.HELD && item.releaseAt.toDate().after(Date())
@@ -94,7 +136,10 @@ fun OrderScreen(vm: MarketViewModel, id: String) {
             Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("YOUR COUPON CODE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 Spacer(Modifier.height(10.dp))
-                Text(
+                if (codeFailed) Text(
+                    "Couldn't load your code", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                ) else Text(
                     scrambledText(code),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 28.sp,
@@ -103,10 +148,14 @@ fun OrderScreen(vm: MarketViewModel, id: String) {
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Spacer(Modifier.height(14.dp))
-                TextButton(
+                if (codeFailed) TextButton(onClick = { codeAttempt++ }) { Text("Retry") }
+                else TextButton(
                     onClick = {
                         scope.launch {
-                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Coupon code", code)))
+                            val clip = ClipData.newPlainText("Coupon code", code)
+                            // Keeps the code out of clipboard previews (API 33+; ignored before).
+                            clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+                            clipboard.setClipEntry(ClipEntry(clip))
                             vm.showMessage("Code copied")
                         }
                     },
@@ -155,7 +204,7 @@ fun OrderScreen(vm: MarketViewModel, id: String) {
         }
 
         if (canRespond) {
-            PrimaryButton("The code worked", onClick = { vm.confirmOrder(id) }, loading = busy)
+            PrimaryButton("The code worked", onClick = { confirmWorked = true }, loading = busy)
             SecondaryButton("Report a problem", onClick = { disputing = true }, enabled = !busy)
         }
     }
@@ -163,6 +212,13 @@ fun OrderScreen(vm: MarketViewModel, id: String) {
     if (gifting) GiftDialog(
         onDismiss = { gifting = false },
         onSend = { email, note -> vm.giftOrder(id, email, note) { gifting = false } },
+    )
+    if (confirmWorked) AlertDialog(
+        onDismissRequest = { confirmWorked = false },
+        title = { Text("The code worked?") },
+        text = { Text("This pays the seller now and ends your refund window.") },
+        confirmButton = { TextButton(onClick = { confirmWorked = false; vm.confirmOrder(id) }) { Text("Yes, pay the seller") } },
+        dismissButton = { TextButton(onClick = { confirmWorked = false }) { Text("Cancel") } },
     )
     if (disputing) DisputeDialog(onDismiss = { disputing = false }, onSubmit = { vm.disputeOrder(id, it); disputing = false })
 }
@@ -178,7 +234,7 @@ private fun StatusCard(order: Order, isBuyer: Boolean) {
             MaterialTheme.colorScheme.secondary,
         )
         OrderStatus.RELEASED -> Triple("Completed", if (isBuyer) "Enjoy your discount!" else "Sale complete: ${payoutLabel(order)}.", extra.success)
-        OrderStatus.DISPUTED -> Triple(
+        OrderStatus.DISPUTED, OrderStatus.RESOLVING -> Triple(
             "Under review",
             "We're looking into the reported problem. Payment stays on hold until it's resolved.",
             MaterialTheme.colorScheme.error,

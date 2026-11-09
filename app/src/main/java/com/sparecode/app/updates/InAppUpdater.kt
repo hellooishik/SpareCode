@@ -43,8 +43,6 @@ class InAppUpdater(private val activity: ComponentActivity) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.None)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
-    // Ask about optional updates at most once per launch, so users aren't nagged.
-    private var offeredFlexible = false
     private var required = false
 
     private val launcher = activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -117,5 +115,10 @@ class InAppUpdater(private val activity: ComponentActivity) {
 
     fun release() {
         manager.unregisterListener(listener)
+    }
+
+    private companion object {
+        // Ask about optional updates at most once per launch (not per Activity), so users aren't nagged.
+        var offeredFlexible = false
     }
 }

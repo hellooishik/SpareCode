@@ -429,3 +429,29 @@ private fun shortLeft(millis: Long): String {
         else -> "${TimeUnit.MILLISECONDS.toMinutes(millis).coerceAtLeast(1)}m left"
     }
 }
+
+/** Shown when something couldn't load; [onRetry] tries again. */
+@Composable
+fun ErrorState(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+        InfoCard {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                SecondaryButton("Retry", onClick = onRetry)
+            }
+        }
+    }
+}
+
+/** Shown when the thing the user opened no longer exists. */
+@Composable
+fun NotFoundState(message: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+        InfoCard {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(message, style = MaterialTheme.typography.bodyMedium)
+                SecondaryButton("Back", onClick = onBack)
+            }
+        }
+    }
+}

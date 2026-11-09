@@ -3,11 +3,13 @@ package com.sparecode.app.ui
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.sparecode.app.data.AuthRepository
 import com.sparecode.app.data.AiSearchResult
 import com.sparecode.app.data.CheckoutSession
 import com.sparecode.app.data.Listing
+import com.sparecode.app.data.Order
 import com.sparecode.app.data.MarketRepository
 import com.sparecode.app.data.PartnerForm
 import com.sparecode.app.data.CouponCheckResult
@@ -16,20 +18,27 @@ import com.sparecode.app.payments.PaymentResult
 import com.sparecode.app.payments.PaymentResults
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Date
+import java.util.concurrent.TimeUnit
+
+/** An order to open after payment; [pending] while the server is still confirming it. */
+data class Purchase(val orderId: String, val pending: Boolean = false)
 
 val UpiPattern = Regex("^[a-z0-9.\\-_]{2,256}@[a-z]{2,64}$")
 
@@ -45,11 +54,14 @@ class MarketViewModel(
     val displayName: String get() = auth.user?.displayName.orEmpty()
     val email: String get() = auth.user?.email.orEmpty()
 
+    val listingsState = forUserState { market.activeListings() }
     /** Null until the first snapshot arrives, so screens can show a loading state. */
-    val listings = forUser<List<Listing>?>(null) { market.activeListings() }
+    val listings = listingsState.dataOr(null)
     val brands = forUser(emptyList()) { market.brands() }
-    val myListings = forUser(emptyList(), market::listingsBySeller)
-    val purchases = forUser(emptyList(), market::purchases)
+    val myListingsState = forUserState(market::listingsBySeller)
+    val myListings = myListingsState.dataOr(emptyList())
+    val purchasesState = forUserState(market::purchases)
+    val purchases = purchasesState.dataOr(emptyList())
     val sales = forUser(emptyList(), market::sales)
     val profile = forUser(null, market::profile)
     val applications = forUser(emptyList(), market::applications)
@@ -64,13 +76,16 @@ class MarketViewModel(
     /** The UI opens Razorpay for each session; results come back through [PaymentResults]. */
     val checkoutRequests: Flow<CheckoutSession> = _checkout.receiveAsFlow()
 
-    private val _purchased = Channel<String>(Channel.BUFFERED)
-    val purchased: Flow<String> = _purchased.receiveAsFlow()
+    private val _purchased = Channel<Purchase>(Channel.BUFFERED)
+    /** Where to go after paying. Orders are keyed by listing id. */
+    val purchased: Flow<Purchase> = _purchased.receiveAsFlow()
 
     init {
         // Collect any coupons friends gifted to this email before the user joined.
         viewModelScope.launch {
             uid.collect { id ->
+                // Creates the profile if sign up was interrupted before it was saved.
+                if (id != null) runCatching { auth.ensureProfile() }
                 if (id != null) runCatching { market.claimGifts() }.onSuccess { n ->
                     if (n > 0) _message.value = "You received $n gifted coupon${if (n == 1) "" else "s"}!"
                 }
@@ -78,24 +93,55 @@ class MarketViewModel(
         }
         viewModelScope.launch {
             PaymentResults.events.collect { result ->
+                PaymentResults.consume()
                 when (result) {
-                    // Never skipped while busy: the buyer has already paid. The webhook is the backup.
-                    is PaymentResult.Success -> action("Payment successful. Your code is ready", force = true) {
-                        val orderId = market.confirmPayment(result.orderId, result.paymentId, result.signature)
-                        _purchased.send(orderId)
-                    }
+                    is PaymentResult.Success -> confirmPaid(result)
+                    is PaymentResult.Verifying -> paymentPending(result.listingId)
                     is PaymentResult.Failure -> _message.value = result.message
                 }
             }
         }
     }
 
-    fun listing(id: String) = market.listing(id).catch { emit(null) }
-    fun order(id: String) = market.order(id).catch { emit(null) }
+    /** Never skipped while busy: the buyer has already paid. The webhook is the backup. */
+    private fun confirmPaid(result: PaymentResult.Success) {
+        viewModelScope.launch {
+            _busy.value = true
+            var orderId: String? = null
+            for (attempt in 0 until 3) {
+                orderId = runCatching { market.confirmPayment(result.orderId, result.paymentId, result.signature) }.getOrNull()
+                if (orderId != null) break
+                if (attempt < 2) delay(1_000L shl attempt)
+            }
+            _busy.value = false
+            if (orderId != null) {
+                _message.value = "Payment successful. Your code is ready"
+                _purchased.send(Purchase(orderId))
+            } else {
+                paymentPending(result.listingId)
+            }
+        }
+    }
+
+    /** Paid, but not confirmed yet. The webhook finishes it and the order screen updates itself. */
+    private suspend fun paymentPending(listingId: String?) {
+        if (listingId == null) {
+            _message.value = "Payment received. We're confirming it, your code will appear in My purchases shortly."
+            return
+        }
+        _message.value = "Payment received. We're confirming it, your code will appear here shortly."
+        _purchased.send(Purchase(listingId, pending = true))
+    }
+
+    fun listing(id: String): Flow<UiState<Listing>> = retryable { market.listing(id) }
+    fun order(id: String): Flow<UiState<Order>> = retryable { market.order(id) }
     fun brandListings(brandId: String) = market.brandListings(brandId).catch { emit(emptyList()) }
 
-    suspend fun revealCode(listingId: String): String? =
-        runCatching { market.revealCode(listingId) }.getOrNull()
+    suspend fun revealCode(listingId: String, retry: () -> Unit): UiState<String> =
+        runCatching { market.revealCode(listingId) }.fold(
+            onSuccess = { if (it == null) UiState.NotFound else UiState.Data(it) },
+            onFailure = { UiState.Error("Couldn't load your code", retry) },
+        )
 
     /** Validates the details the seller typed, before any network call. Returns an error or null. */
     fun validateDraft(draft: CouponDraft): String? = when {
@@ -104,6 +150,9 @@ class MarketViewModel(
         draft.code.isBlank() -> "Enter the coupon code"
         (draft.price.toLongOrNull() ?: 0) <= 0 -> "Enter a valid price"
         draft.expiresAt?.after(Date()) != true -> "Pick a future expiry date"
+        // Matches the server's createListing rule.
+        (draft.expiresAt?.time ?: 0) < System.currentTimeMillis() + TimeUnit.HOURS.toMillis(72) ->
+            "Coupon must be valid for at least 3 more days"
         else -> null
     }
 
@@ -163,7 +212,7 @@ class MarketViewModel(
         require(android.util.Patterns.EMAIL_ADDRESS.matcher(to).matches()) { "Enter a valid email" }
         require(to != this.email.lowercase()) { "You can't gift a coupon to yourself" }
         val status = market.giftOrder(orderId, to, message.trim())
-        _message.value = if (status == "pending") "Gift saved. $to gets it as soon as they join SpareCode" else "Gift sent to $to"
+        _message.value = if (status == "pending") "Gift saved. We'll send it once they verify their email." else "Gift sent to $to"
     }
 
     fun updateAvatar(image: Uri) = action("Profile photo updated") {
@@ -196,25 +245,60 @@ class MarketViewModel(
         uid.flatMapLatest { id -> if (id == null) flowOf(initial) else source(id).catch { emit(initial) } }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 
+    /** Like [forUser], but reports loading and errors so screens can offer a retry. */
+    private fun <T> forUserState(source: (String) -> Flow<T>): StateFlow<UiState<T>> {
+        val retries = MutableStateFlow(0)
+        return combine(uid, retries) { id, _ -> id }.flatMapLatest { id ->
+            if (id == null) flowOf(UiState.Loading)
+            else source(id).map<T, UiState<T>> { UiState.Data(it) }
+                .onStart { emit(UiState.Loading) }
+                .catch { emit(UiState.Error(friendly(it)) { retries.value++ }) }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
+    }
+
+    private fun <T> StateFlow<UiState<T>>.dataOr(fallback: T): StateFlow<T> =
+        map { (it as? UiState.Data)?.value ?: fallback }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), fallback)
+
+    /** A single document. Missing, or not ours to read (rules deny reads of missing docs), is NotFound. */
+    private fun <T : Any> retryable(source: () -> Flow<T?>): Flow<UiState<T>> {
+        val retries = MutableStateFlow(0)
+        return retries.flatMapLatest {
+            source().map<T?, UiState<T>> { if (it == null) UiState.NotFound else UiState.Data(it) }
+                .onStart { emit(UiState.Loading) }
+                .catch { e ->
+                    emit(
+                        if (e is FirebaseFirestoreException && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) UiState.NotFound
+                        else UiState.Error(friendly(e)) { retries.value++ },
+                    )
+                }
+        }
+    }
+
     private fun action(
         success: String?,
         onDone: () -> Unit = {},
-        force: Boolean = false,
         block: suspend () -> Unit,
     ) {
-        if (_busy.value && !force) return
+        if (_busy.value) return
         viewModelScope.launch {
             _busy.value = true
-            runCatching { block() }
+            val result = runCatching { block() }
+            // Cleared before onDone so a chained action (e.g. save UPI, then list) isn't skipped as busy.
+            _busy.value = false
+            result
                 .onSuccess { success?.let { _message.value = it }; onDone() }
                 .onFailure { _message.value = friendly(it) }
-            _busy.value = false
         }
     }
 
     private fun friendly(e: Throwable) = when {
-        e is FirebaseFunctionsException && e.code == FirebaseFunctionsException.Code.UNAVAILABLE ->
+        e is FirebaseFunctionsException && e.code == FirebaseFunctionsException.Code.UNAVAILABLE ||
+            e is FirebaseFirestoreException && e.code == FirebaseFirestoreException.Code.UNAVAILABLE ->
             "You're offline. Check your connection and try again"
+        // Rate limited by the server (e.g. startCheckout, createListing).
+        e is FirebaseFunctionsException && e.code == FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED ->
+            "Too many attempts. Please try again in a while."
         // The server isn't deployed yet (e.g. payments not switched on).
         e is FirebaseFunctionsException && e.code in setOf(
             FirebaseFunctionsException.Code.NOT_FOUND, FirebaseFunctionsException.Code.UNIMPLEMENTED,

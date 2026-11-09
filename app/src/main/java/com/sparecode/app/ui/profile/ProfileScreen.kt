@@ -101,6 +101,7 @@ fun ProfileScreen(
     val termsUrl = stringResource(R.string.terms_url)
     val supportEmail = stringResource(R.string.support_email)
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
     val name = profile?.name?.ifBlank { null } ?: vm.displayName.ifBlank { "SpareCode member" }
     val payout = profile?.payout
@@ -182,7 +183,7 @@ fun ProfileScreen(
 
         SectionTitle("Account", Modifier.enterUp(5))
         Section(Modifier.enterUp(5)) {
-            Item(Icons.AutoMirrored.Filled.ExitToApp, "Sign out", null, onClick = onSignOut)
+            Item(Icons.AutoMirrored.Filled.ExitToApp, "Sign out", null) { confirmSignOut = true }
             Divider()
             Item(Icons.Filled.Delete, "Delete account", null, danger = true) { confirmDelete = true }
         }
@@ -203,6 +204,16 @@ fun ProfileScreen(
             busy = busy,
             onDismiss = { editing = false },
             onSave = { n, p -> vm.updateProfile(n, p) { editing = false } },
+        )
+    }
+
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text("Sign out?") },
+            text = { Text("You can sign back in any time to see your coupons.") },
+            confirmButton = { TextButton(onClick = { confirmSignOut = false; onSignOut() }) { Text("Sign out") } },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
         )
     }
 

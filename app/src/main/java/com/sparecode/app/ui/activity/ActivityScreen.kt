@@ -32,6 +32,8 @@ import com.sparecode.app.data.Order
 import com.sparecode.app.data.OrderStatus
 import com.sparecode.app.data.PayoutStatus
 import com.sparecode.app.ui.MarketViewModel
+import com.sparecode.app.ui.UiState
+import com.sparecode.app.ui.components.ErrorState
 import com.sparecode.app.ui.components.BrandLogo
 import com.sparecode.app.ui.components.CountUpText
 import com.sparecode.app.ui.components.CouponTicket
@@ -48,10 +50,12 @@ import com.sparecode.app.ui.theme.LocalExtraColors
 /** "Buy" in the profile: everything the user has bought, with their codes. */
 @Composable
 fun PurchasesScreen(vm: MarketViewModel, onOpenOrder: (String) -> Unit, onBrowse: () -> Unit) {
-    val purchases by vm.purchases.collectAsStateWithLifecycle()
+    val state by vm.purchasesState.collectAsStateWithLifecycle()
+    val purchases = (state as? UiState.Data)?.value.orEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { PrimaryButton("Browse coupons", onClick = onBrowse, modifier = Modifier.enterUp(0)) }
-        if (purchases.isEmpty()) {
+        (state as? UiState.Error)?.let { e -> item { ErrorState(e.message, e.retry) } }
+        if (state is UiState.Data && purchases.isEmpty()) {
             item { EmptyState(Icons.Filled.ShoppingCart, "No purchases yet", "Coupons you buy show up here with their codes.", Modifier.padding(top = 40.dp)) }
         }
         itemsIndexed(purchases, key = { _, it -> it.id }) { i, order ->
@@ -69,12 +73,14 @@ fun SellingScreen(
     onOpenOrder: (String) -> Unit,
     onPayouts: () -> Unit,
 ) {
-    val myListings by vm.myListings.collectAsStateWithLifecycle()
+    val listingsState by vm.myListingsState.collectAsStateWithLifecycle()
+    val myListings = (listingsState as? UiState.Data)?.value.orEmpty()
     val sales by vm.sales.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
     val paidOut = sales.filter { it.payoutStatus == PayoutStatus.PAID || it.payoutStatus == PayoutStatus.PROCESSING }.sumOf { it.sellerAmount }
     val coming = sales.filter {
-        it.status == OrderStatus.HELD || it.status == OrderStatus.DISPUTED || it.payoutStatus == PayoutStatus.AWAITING_UPI
+        it.status == OrderStatus.HELD || it.status == OrderStatus.DISPUTED || it.status == OrderStatus.RESOLVING ||
+            it.payoutStatus == PayoutStatus.AWAITING_UPI
     }.sumOf { it.sellerAmount }
     val needsUpi = profile?.payout?.isSet != true &&
         sales.any { it.payoutStatus == PayoutStatus.AWAITING_UPI || it.status == OrderStatus.HELD }
@@ -91,7 +97,8 @@ fun SellingScreen(
         if (needsUpi) {
             item { SecondaryButton("Add your UPI ID to get paid", onClick = onPayouts, modifier = Modifier.enterUp(2)) }
         }
-        if (myListings.isEmpty()) {
+        (listingsState as? UiState.Error)?.let { e -> item { ErrorState(e.message, e.retry) } }
+        if (listingsState is UiState.Data && myListings.isEmpty()) {
             item { EmptyState(Icons.Filled.Star, "Nothing listed yet", "Turn the coupons you won't use into cash.", Modifier.padding(top = 32.dp)) }
         }
         itemsIndexed(myListings, key = { _, it -> it.id }) { i, listing ->
@@ -160,7 +167,7 @@ fun StatusPill(status: String) {
     val (bg, fg) = when (status) {
         OrderStatus.HELD -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
         OrderStatus.RELEASED -> extra.successSoft to extra.success
-        OrderStatus.DISPUTED -> MaterialTheme.colorScheme.error.copy(alpha = 0.12f) to MaterialTheme.colorScheme.error
+        OrderStatus.DISPUTED, OrderStatus.RESOLVING -> MaterialTheme.colorScheme.error.copy(alpha = 0.12f) to MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Pill(statusLabel(status), bg, fg)
@@ -170,6 +177,7 @@ fun statusLabel(status: String) = when (status) {
     OrderStatus.HELD -> "On hold"
     OrderStatus.RELEASED -> "Completed"
     OrderStatus.DISPUTED -> "In review"
+    OrderStatus.RESOLVING -> "Under review"
     OrderStatus.REFUNDED -> "Refunded"
     else -> status
 }
@@ -178,6 +186,7 @@ fun statusLabel(status: String) = when (status) {
 fun payoutLabel(order: Order) = when {
     order.status == OrderStatus.HELD -> "payment on hold"
     order.status == OrderStatus.DISPUTED -> "buyer reported a problem"
+    order.status == OrderStatus.RESOLVING -> "under review"
     order.payoutStatus == PayoutStatus.AWAITING_UPI -> "add UPI to get paid"
     order.payoutStatus == PayoutStatus.PROCESSING -> "paying to your UPI"
     order.payoutStatus == PayoutStatus.PAID -> "paid to your UPI"

@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
@@ -65,6 +67,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,16 +101,39 @@ import java.util.concurrent.TimeUnit
 
 private val Steps = listOf("Coupon details", "Proof", "Coupon checker", "Get paid")
 
+/** Keeps the draft across rotation and process death. */
+private val DraftSaver = listSaver<CouponDraft, Any?>(
+    save = { listOf(it.brandId, it.title, it.description, it.category, it.code, it.price, it.expiresAt?.time) },
+    restore = {
+        CouponDraft(
+            brandId = it[0] as String?, title = it[1] as String, description = it[2] as String, category = it[3] as String,
+            code = it[4] as String, price = it[5] as String, expiresAt = (it[6] as Long?)?.let(::Date),
+        )
+    },
+)
+
 /** Sell flow: details first, then proof, the checker, and finally where to get paid. */
 @Composable
-fun SellScreen(vm: MarketViewModel, presetBrandId: String?, onListed: () -> Unit) {
+fun SellScreen(vm: MarketViewModel, presetBrandId: String?, onListed: () -> Unit, onDiscard: () -> Unit) {
     val brands by vm.brands.collectAsStateWithLifecycle()
     var step by rememberSaveable { mutableIntStateOf(0) }
-    var draft by remember { mutableStateOf(CouponDraft(brandId = presetBrandId)) }
+    var draft by rememberSaveable(stateSaver = DraftSaver) { mutableStateOf(CouponDraft(brandId = presetBrandId)) }
     var proof by rememberSaveable { mutableStateOf<Uri?>(null) }
     var declared by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val brand = brands.firstOrNull { it.id == draft.brandId }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    val dirty = draft != CouponDraft(brandId = presetBrandId) || proof != null
+    BackHandler(enabled = dirty) { confirmDiscard = true }
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("Discard this listing?") },
+            text = { Text("The details you've entered will be lost.") },
+            confirmButton = { TextButton(onClick = { confirmDiscard = false; onDiscard() }) { Text("Discard") } },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
+        )
+    }
 
     Column(Modifier.fillMaxSize()) {
         StepHeader(step)
@@ -150,6 +176,8 @@ fun SellScreen(vm: MarketViewModel, presetBrandId: String?, onListed: () -> Unit
                         PrimaryButton("Next: check my coupon", enabled = proof != null && declared, onClick = { step = 2 })
                         TextButton(onClick = { step = 0 }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Back") }
                     }
+                    2 -> TextButton(onClick = { step = 1 }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Back") }
+                    else -> TextButton(onClick = { step = 2 }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Back") }
                 }
             }
         }
@@ -228,9 +256,10 @@ private fun DetailsStep(draft: CouponDraft, brand: Brand?, brands: List<Brand>, 
         }
     }
     if (pickingDate) {
-        val today = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
+        // The server needs at least 72 hours of validity; a day counts until its end.
+        val earliest = System.currentTimeMillis() + TimeUnit.HOURS.toMillis(72)
         val state = rememberDatePickerState(selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= today
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis + TimeUnit.DAYS.toMillis(1) - 1 >= earliest
         })
         DatePickerDialog(
             onDismissRequest = { pickingDate = false },

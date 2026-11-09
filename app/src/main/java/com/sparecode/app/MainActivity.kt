@@ -16,6 +16,7 @@ import com.sparecode.app.data.AppConfigRepository
 import com.sparecode.app.data.LocalAppConfig
 import com.sparecode.app.payments.PaymentResult
 import com.sparecode.app.payments.PaymentResults
+import com.sparecode.app.payments.PendingPayment
 import com.sparecode.app.ui.SpareCodeApp
 import com.sparecode.app.ui.theme.SpareCodeTheme
 import com.sparecode.app.updates.InAppUpdater
@@ -84,12 +85,16 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
     override fun onPaymentSuccess(paymentId: String?, data: PaymentData?) {
         val orderId = data?.orderId
         val signature = data?.signature
-        if (paymentId != null && orderId != null && signature != null) {
-            PaymentResults.publish(PaymentResult.Success(orderId, paymentId, signature))
-        }
+        val listingId = PendingPayment.listingFor(this, orderId)
+        PendingPayment.clear(this)
+        PaymentResults.publish(
+            if (paymentId != null && orderId != null && signature != null) PaymentResult.Success(orderId, paymentId, signature, listingId)
+            else PaymentResult.Verifying(listingId),
+        )
     }
 
     override fun onPaymentError(code: Int, response: String?, data: PaymentData?) {
+        PendingPayment.clear(this)
         PaymentResults.publish(PaymentResult.Failure("Payment was cancelled or failed. If money was deducted, it will be refunded automatically."))
     }
 }

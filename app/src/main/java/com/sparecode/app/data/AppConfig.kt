@@ -13,6 +13,7 @@ import com.sparecode.app.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Values the team can change from Firebase Console → Remote Config without shipping a new
@@ -42,9 +43,12 @@ object AppConfigRepository {
     val config: StateFlow<AppConfig> = _config.asStateFlow()
 
     private val remote: FirebaseRemoteConfig by lazy { Firebase.remoteConfig }
+    private val started = AtomicBoolean(false)
 
     /** Loads cached values, fetches fresh ones, and keeps listening for changes published later. */
     fun start() {
+        // Once per process; the Activity calls this on every onCreate (e.g. rotation).
+        if (!started.compareAndSet(false, true)) return
         remote.setConfigSettingsAsync(remoteConfigSettings {
             // Debug builds refetch quickly so changes in the console show up while testing.
             minimumFetchIntervalInSeconds = if (BuildConfig.DEBUG) 60 else 3600
