@@ -1,0 +1,200 @@
+import {createHash} from "node:crypto";
+import {logger} from "firebase-functions";
+import {FieldValue, Timestamp} from "firebase-admin/firestore";
+import {HttpsError, onCall} from "firebase-functions/v2/https";
+import {
+  BRAND_API_KEYS, Brand, Categories, Listing, ListingStatus, brands, codeHashes, db, listingSecrets, listings,
+  demoCodes, optionalText, requireAuth, text, users,
+} from "./common";
+
+const MAX_EXPIRY_MS = 2 * 365 * 24 * 60 * 60 * 1000;
+const MIN_EXPIRY_MS = 60 * 60 * 1000;
+const CHECKS_PER_HOUR = 30;
+
+export function codeHashId(brandId: string, code: string): string {
+  const normalized = code.replace(/\s+/g, "").toUpperCase();
+  return createHash("sha256").update(`${brandId}:${normalized}`).digest("hex");
+}
+
+type Verdict = "valid" | "invalid" | "unknown";
+
+async function verifyCode(brandId: string, brand: Brand, code: string): Promise<Verdict> {
+  if (brand.verifier === "demo") return code.toUpperCase().includes("INVALID") ? "invalid" : "valid";
+  if (brand.verifier !== "http" || !brand.verifierUrl) return "unknown";
+  try {
+    const keys = JSON.parse(BRAND_API_KEYS.value() || "{}") as Record<string, string>;
+    const res = await fetch(brand.verifierUrl, {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "Authorization": `Bearer ${keys[brandId] ?? ""}`},
+      body: JSON.stringify({code}),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) return "unknown";
+    const body = await res.json() as {valid?: unknown};
+    return body.valid === true ? "valid" : body.valid === false ? "invalid" : "unknown";
+  } catch (e) {
+    logger.warn("Brand verifier failed", {brandId, error: String(e)});
+    return "unknown";
+  }
+}
+
+const FAKE_MESSAGE = "This code isn't recognised. It looks fake or already used.";
+
+/**
+ * Genuine-coupon check. A partner brand's live API decides when it has one; otherwise only codes in
+ * the SpareCode demo registry that haven't been listed yet are accepted.
+ */
+async function genuineCheck(brandId: string, brand: Brand, code: string): Promise<Verdict> {
+  if (brand.verifier === "http") {
+    const verdict = await verifyCode(brandId, brand, code);
+    if (verdict !== "unknown") return verdict;
+  }
+  const entry = (await demoCodes.doc(codeHashId(brandId, code)).get()).data();
+  return entry && entry.used === false ? "valid" : "invalid";
+}
+
+export const createListing = onCall({secrets: [BRAND_API_KEYS]}, async (req) => {
+  const uid = requireAuth(req);
+  const d = req.data ?? {};
+  const brandId = text(d.brandId, "Brand", 1, 100);
+  const title = text(d.title, "Offer", 3, 120);
+  const description = optionalText(d.description, "Terms", 1000);
+  const category = Categories.includes(d.category) ? d.category as string : "Other";
+  const code = text(d.code, "Coupon code", 3, 64);
+  const price = Number(d.price);
+  const expiresAt = Number(d.expiresAt);
+  if (!Number.isInteger(price) || price < 1 || price > 100_000) {
+    throw new HttpsError("invalid-argument", "Price must be between ₹1 and ₹1,00,000");
+  }
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now() || expiresAt > Date.now() + MAX_EXPIRY_MS) {
+    throw new HttpsError("invalid-argument", "Pick a valid future expiry date");
+  }
+  const proofPath = text(d.proofPath, "Coupon photo", 1, 300);
+  if (!proofPath.startsWith(`proofs/${uid}/`)) throw new HttpsError("invalid-argument", "Upload a photo of your coupon");
+  if (d.declaration !== true) {
+    throw new HttpsError("invalid-argument", "Confirm the coupon is unused and genuine");
+  }
+
+  const brandRef = brands.doc(brandId);
+  const userRef = users.doc(uid);
+  const [brandSnap, userSnap] = await Promise.all([brandRef.get(), userRef.get()]);
+  const brand = brandSnap.data() as Brand | undefined;
+  if (!brand) throw new HttpsError("not-found", "Unknown brand");
+
+  // Sellers can list before adding a UPI ID; payouts wait for it. Brand admins list as official.
+  const official = brand.adminUids?.includes(uid) ?? false;
+
+  const verdict = await genuineCheck(brandId, brand, code);
+  if (verdict === "invalid") throw new HttpsError("invalid-argument", FAKE_MESSAGE);
+
+  const listingRef = listings.doc();
+  const hashRef = codeHashes.doc(codeHashId(brandId, code));
+  const listing: Listing = {
+    sellerId: uid,
+    sellerName: official ? brand.name : (userSnap.data()?.name ?? req.auth?.token.name ?? ""),
+    brandId,
+    brandName: brand.name,
+    brandLogoUrl: brand.logoUrl ?? "",
+    brandColor: brand.color ?? "",
+    official,
+    verified: verdict === "valid",
+    title,
+    description,
+    category,
+    price,
+    expiresAt: Timestamp.fromMillis(expiresAt),
+    status: ListingStatus.ACTIVE,
+    buyerId: null,
+    reservedBy: null,
+    reservedUntil: null,
+    razorpayOrderId: null,
+    createdAt: Timestamp.now(),
+  };
+  const demoRef = demoCodes.doc(codeHashId(brandId, code));
+  await db.runTransaction(async (tx) => {
+    const [hash, demo] = await Promise.all([tx.get(hashRef), tx.get(demoRef)]);
+    if (hash.exists) throw new HttpsError("already-exists", "This code has already been listed");
+    // Claim the demo code so it can't be listed twice, even by two sellers at once.
+    if (demo.exists) {
+      if (demo.data()?.used === true) throw new HttpsError("invalid-argument", FAKE_MESSAGE);
+      tx.update(demoRef, {used: true, usedBy: uid, usedAt: FieldValue.serverTimestamp()});
+    }
+    tx.create(listingRef, listing);
+    tx.create(listingSecrets.doc(listingRef.id), {code, sellerId: uid, proofPath});
+    tx.create(hashRef, {listingId: listingRef.id, createdAt: FieldValue.serverTimestamp()});
+  });
+  return {listingId: listingRef.id, verified: listing.verified};
+});
+
+export const removeListing = onCall(async (req) => {
+  const uid = requireAuth(req);
+  const listingId = text(req.data?.listingId, "listingId", 1, 128);
+  await db.runTransaction(async (tx) => {
+    const ref = listings.doc(listingId);
+    const listing = (await tx.get(ref)).data() as Listing | undefined;
+    if (!listing || listing.sellerId !== uid) throw new HttpsError("not-found", "Listing not found");
+    if (listing.status !== ListingStatus.ACTIVE) {
+      throw new HttpsError("failed-precondition", "Only live listings can be removed");
+    }
+    const secret = (await tx.get(listingSecrets.doc(listingId))).data();
+    tx.update(ref, {status: ListingStatus.REMOVED});
+    if (secret) tx.delete(codeHashes.doc(codeHashId(listing.brandId, secret.code)));
+  });
+  return {};
+});
+
+interface Check {
+  id: "format" | "expiry" | "duplicate" | "brand";
+  label: string;
+  status: "pass" | "fail" | "skipped";
+  message: string;
+}
+
+/** Read-only checks the app runs before listing. A pass doesn't guarantee the code works. */
+export const checkCoupon = onCall({secrets: [BRAND_API_KEYS]}, async (req) => {
+  const uid = requireAuth(req);
+  const d = req.data ?? {};
+  const brandId = text(d.brandId, "Brand", 1, 100);
+  const code = typeof d.code === "string" ? d.code.trim() : "";
+  const expiresAt = Number(d.expiresAt);
+
+  // Light per-user rate limit so the checker can't be used to probe codes.
+  const limitRef = users.doc(uid).collection("meta").doc("checkLimits");
+  await db.runTransaction(async (tx) => {
+    const now = Date.now();
+    const data = (await tx.get(limitRef)).data();
+    const windowStart = data?.windowStart?.toMillis?.() ?? 0;
+    const count = now - windowStart < 60 * 60 * 1000 ? (data?.count ?? 0) : 0;
+    if (count >= CHECKS_PER_HOUR) throw new HttpsError("resource-exhausted", "Too many checks. Try again in an hour");
+    tx.set(limitRef, {count: count + 1, windowStart: count === 0 ? Timestamp.fromMillis(now) : data?.windowStart});
+  });
+
+  const brand = (await brands.doc(brandId).get()).data() as Brand | undefined;
+  if (!brand) throw new HttpsError("not-found", "Unknown brand");
+
+  const checks: Check[] = [];
+  const formatOk = code.length >= 3 && code.length <= 64 && !/\s/.test(code);
+  checks.push({
+    id: "format", label: "Code format", status: formatOk ? "pass" : "fail",
+    message: formatOk ? "Looks like a valid code" : "Codes are 3-64 characters with no spaces",
+  });
+  const expiryOk = Number.isFinite(expiresAt) && expiresAt > Date.now() + MIN_EXPIRY_MS;
+  checks.push({
+    id: "expiry", label: "Expiry date", status: expiryOk ? "pass" : "fail",
+    message: expiryOk ? "Still valid" : "The coupon must be valid for at least another hour",
+  });
+  const duplicate = formatOk && (await codeHashes.doc(codeHashId(brandId, code)).get()).exists;
+  checks.push({
+    id: "duplicate", label: "Not listed before", status: !formatOk ? "skipped" : duplicate ? "fail" : "pass",
+    message: duplicate ? "This code is already listed on SpareCode" : formatOk ? "No one else has listed this code" : "Fix the code first",
+  });
+  const verdict = formatOk ? await genuineCheck(brandId, brand, code) : "unknown";
+  checks.push({
+    id: "brand", label: "Genuine coupon check",
+    status: verdict === "valid" ? "pass" : verdict === "invalid" ? "fail" : "skipped",
+    message: verdict === "valid" ?
+      (brand.verifier === "http" ? `Confirmed by ${brand.name}` : "Genuine SpareCode demo code") :
+      verdict === "invalid" ? FAKE_MESSAGE : "Fix the code first",
+  });
+  return {checks, verified: verdict === "valid", ok: checks.every((c) => c.status !== "fail")};
+});

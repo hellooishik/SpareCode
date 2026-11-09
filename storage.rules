@@ -1,0 +1,33 @@
+rules_version = '2';
+
+// Sellers upload a photo of each coupon as proof. Only they (and the Admin SDK) can read it.
+// Profile pictures are public to signed-in users but only the owner can change them.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /avatars/{file} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && file == request.auth.uid + '.jpg'
+        && request.resource.size < 3 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+    match /avatars/{uid}/{file=**} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == uid
+        && request.resource.size < 3 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Test-build APKs, published by scripts/release-test.sh. Anyone with the app can download them.
+    match /updates/{file} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /proofs/{uid}/{file=**} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if request.auth != null && request.auth.uid == uid
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+  }
+}

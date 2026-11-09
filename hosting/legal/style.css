@@ -1,0 +1,16 @@
+:root { --bg:#f7f6fb; --card:#fff; --ink:#15122b; --muted:#6b6880; --violet:#5b3df5; --tangerine:#ff7a45; --line:#e4e1ef; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0f0d1c; --card:#1a1730; --ink:#edebf7; --muted:#a19db8; --violet:#c4b8ff; --line:#332e52; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.65 "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { background:linear-gradient(135deg,#5b3df5,#3a22c4); color:#fff; padding:40px 16px 56px; }
+header .wrap, main { max-width:760px; margin:0 auto; }
+.brand { font-weight:800; font-size:20px; letter-spacing:-.3px; } .brand span { color:var(--tangerine); }
+h1 { font-size:30px; line-height:1.2; margin:18px 0 6px; letter-spacing:-.5px; }
+header p { margin:0; opacity:.85; }
+main { background:var(--card); border:1px solid var(--line); border-radius:24px; margin:-32px auto 32px; padding:8px 24px 24px; width:calc(100% - 32px); }
+h2 { font-size:19px; margin:28px 0 8px; } h3 { font-size:16px; margin:18px 0 4px; }
+p, li { color:var(--ink); } .muted { color:var(--muted); font-size:14px; }
+a { color:var(--violet); } ul { padding-left:20px; }
+.note { background:rgba(255,122,69,.12); border-left:4px solid var(--tangerine); padding:10px 14px; border-radius:10px; font-size:14px; }
+nav { display:flex; gap:16px; flex-wrap:wrap; margin-top:12px; } nav a { color:#fff; opacity:.9; font-size:14px; }
+footer { text-align:center; color:var(--muted); font-size:13px; padding:0 16px 32px; }

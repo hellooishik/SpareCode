@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">SpareCode</string>
+    <!-- Hosted on Firebase Hosting from hosting/ (deployed by scripts/release-test.sh). -->
+    <string name="privacy_policy_url">https://sparecode-app.web.app/privacy/</string>
+    <string name="terms_url">https://sparecode-app.web.app/terms/</string>
+    <string name="delete_account_url">https://sparecode-app.web.app/delete-account/</string>
+    <string name="support_email">support@sparecode.app</string>
+</resources>

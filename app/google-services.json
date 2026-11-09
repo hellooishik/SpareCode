@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "291416129956",
+    "project_id": "sparecode-app",
+    "storage_bucket": "sparecode-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:291416129956:android:404d828fb1caec64474131",
+        "android_client_info": {
+          "package_name": "com.sparecode.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "291416129956-titt3nmkqngofuf2rbrtjrsj7hhigqha.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.sparecode.app",
+            "certificate_hash": "f4a5641b989e5111406e0851e78bb1ce80459589"
+          }
+        },
+        {
+          "client_id": "291416129956-08s8dnkd2vfisrk0ggpsvkp0s12kpvss.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCaPjrOFh43JtnGoQJ-nOTThFNhcMsA5Os"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "291416129956-08s8dnkd2vfisrk0ggpsvkp0s12kpvss.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
