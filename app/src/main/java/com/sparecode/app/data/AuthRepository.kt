@@ -55,6 +55,10 @@ class AuthRepository(
 
     fun signOut() = auth.signOut()
 
+    /** True when the signed-in user has the `admin` custom claim (set by functions/src/scripts/make-admin.ts). */
+    suspend fun isAdmin(): Boolean =
+        auth.currentUser?.getIdToken(true)?.await()?.claims?.get("admin") == true
+
     /**
      * Creates the signed-in user's profile if it's missing. Safe to call repeatedly. The fields
      * match the create rule in firestore.rules (profileOnly: name ≤ 100 chars, no other keys).

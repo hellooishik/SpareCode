@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -65,6 +66,13 @@ class MarketViewModel(
     val sales = forUser(emptyList(), market::sales)
     val profile = forUser(null, market::profile)
     val applications = forUser(emptyList(), market::applications)
+
+    /** From the ID token's `admin` claim; re-read on every sign-in. */
+    val isAdmin: StateFlow<Boolean> = uid.mapLatest { id -> id != null && runCatching { auth.isAdmin() }.getOrDefault(false) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    // Only collected by the admin console, so non-admins never run these queries.
+    val openDisputes = forUserState { market.openDisputes() }
+    val pendingApplications = forUserState { market.pendingApplications() }
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
@@ -242,6 +250,27 @@ class MarketViewModel(
         market.deleteAccount()
     }
 
+    fun adminCreateListing(draft: CouponDraft, isTest: Boolean, onDone: () -> Unit) =
+        action(if (isTest) "Test coupon listed" else "Coupon listed", onDone) {
+            validateDraft(draft)?.let { error(it) }
+            market.adminCreateListing(
+                draft.brandId!!, draft.title.trim(), draft.code.trim(), draft.price.toLong(), draft.expiresAt!!, isTest,
+            )
+        }
+
+    fun adminRemoveListing(id: String) = action("Listing removed") { market.adminRemoveListing(id) }
+
+    fun adminPurgeTestListings() = action(null) {
+        val n = market.adminPurgeTestListings()
+        _message.value = if (n == 0) "No live test coupons to remove" else "Removed $n test coupon${if (n == 1) "" else "s"}"
+    }
+
+    fun resolveDispute(orderId: String, refund: Boolean) =
+        action(if (refund) "Buyer refunded" else "Payment released to the seller") { market.resolveDispute(orderId, refund) }
+
+    fun reviewBrandApplication(id: String, approve: Boolean) =
+        action(if (approve) "Brand approved" else "Application rejected") { market.reviewBrandApplication(id, approve) }
+
     fun showMessage(text: String) {
         _message.value = text
     }
@@ -313,10 +342,11 @@ class MarketViewModel(
         // Rate limited by the server (e.g. startCheckout, createListing).
         e is FirebaseFunctionsException && e.code == FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED ->
             "Too many attempts. Please try again in a while."
-        // The server isn't deployed yet (e.g. payments not switched on).
-        e is FirebaseFunctionsException && e.code in setOf(
-            FirebaseFunctionsException.Code.NOT_FOUND, FirebaseFunctionsException.Code.UNIMPLEMENTED,
-        ) -> "Payments are being set up and will be available soon"
+        // The function itself isn't deployed yet. A deployed function's own not-found
+        // ("Listing not found", "Unknown brand") carries a real message, so show that instead.
+        e is FirebaseFunctionsException && (e.code == FirebaseFunctionsException.Code.UNIMPLEMENTED ||
+            e.code == FirebaseFunctionsException.Code.NOT_FOUND && e.message.isNullOrBlank() || e.message == "NOT_FOUND") ->
+            "Payments are being set up and will be available soon"
         else -> e.message ?: "Something went wrong"
     }
 }

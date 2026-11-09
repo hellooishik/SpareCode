@@ -96,6 +96,7 @@ async function main() {
       brandColor: brand.color ?? "",
       official: false,
       verified: rand() < 0.25,
+      isTest: true,
       title,
       description: "Single use. Valid on the brand's app or website. Not valid with other offers.",
       category: brand.category,

@@ -1,6 +1,6 @@
 import {createHash} from "node:crypto";
 import {logger} from "firebase-functions";
-import {FieldValue, Timestamp} from "firebase-admin/firestore";
+import {DocumentData, FieldValue, Timestamp, Transaction} from "firebase-admin/firestore";
 import {HttpsError, onCall} from "firebase-functions/v2/https";
 import {
   BRAND_API_KEYS, Brand, Categories, Listing, ListingStatus, MIN_LISTING_EXPIRY_MS, brands, codeHashes, db,
@@ -10,7 +10,6 @@ import {
 const MAX_EXPIRY_MS = 2 * 365 * 24 * 60 * 60 * 1000;
 const CHECKS_PER_HOUR = 30;
 const VERIFIER_MAX_BYTES = 64 * 1024;
-const EXPIRY_MESSAGE = "The coupon must be valid for at least another 3 days";
 
 /** Reads at most [max] bytes of the body; anything bigger is rejected. */
 async function cappedText(res: Response, max: number): Promise<string> {
@@ -62,6 +61,67 @@ async function verifyCode(brandId: string, brand: Brand, code: string): Promise<
 
 const FAKE_MESSAGE = "This code isn't recognised. It looks fake or already used.";
 
+export const EXPIRY_MESSAGE = "The coupon must be valid for at least another 3 days";
+
+/** Checks a price (whole rupees) and expiry (epoch ms) from a callable; returns them as numbers. */
+export function listingTerms(rawPrice: unknown, rawExpiresAt: unknown): {price: number; expiresAt: number} {
+  const price = Number(rawPrice);
+  const expiresAt = Number(rawExpiresAt);
+  if (!Number.isInteger(price) || price < 1 || price > 100_000) {
+    throw new HttpsError("invalid-argument", "Price must be between ₹1 and ₹1,00,000");
+  }
+  if (!Number.isFinite(expiresAt) || expiresAt > Date.now() + MAX_EXPIRY_MS) {
+    throw new HttpsError("invalid-argument", "Pick a valid future expiry date");
+  }
+  if (expiresAt < Date.now() + MIN_LISTING_EXPIRY_MS) throw new HttpsError("invalid-argument", EXPIRY_MESSAGE);
+  return {price, expiresAt};
+}
+
+/**
+ * Creates a listing with its secret code and code hash in one transaction. Fails if the code is
+ * already listed, and claims it in the demo registry so it can't be listed twice.
+ */
+export async function saveListing(listing: Listing, code: string, proofPath: string): Promise<string> {
+  const listingRef = listings.doc();
+  const hashRef = codeHashes.doc(codeHashId(listing.brandId, code));
+  const demoRef = demoCodes.doc(codeHashId(listing.brandId, code));
+  await db.runTransaction(async (tx) => {
+    const [hash, demo] = await Promise.all([tx.get(hashRef), tx.get(demoRef)]);
+    if (hash.exists) throw new HttpsError("already-exists", "This code has already been listed");
+    // Claim the demo code so it can't be listed twice, even by two sellers at once.
+    if (demo.exists) {
+      if (demo.data()?.used === true) throw new HttpsError("invalid-argument", FAKE_MESSAGE);
+      tx.update(demoRef, {used: true, usedBy: listing.sellerId, usedAt: FieldValue.serverTimestamp()});
+    }
+    tx.create(listingRef, listing);
+    tx.create(listingSecrets.doc(listingRef.id), {code, sellerId: listing.sellerId, proofPath});
+    tx.create(hashRef, {listingId: listingRef.id, createdAt: FieldValue.serverTimestamp()});
+  });
+  return listingRef.id;
+}
+
+/**
+ * Takes a live listing off sale in [tx]: marks it REMOVED and frees its code hash. The secret is
+ * kept so the seller can still see their code. Writes only; read [listing] and [secret] first.
+ */
+export function retireListing(tx: Transaction, id: string, listing: Listing, secret: DocumentData | undefined) {
+  tx.update(listings.doc(id), {status: ListingStatus.REMOVED});
+  if (secret) tx.delete(codeHashes.doc(codeHashId(listing.brandId, secret.code)));
+}
+
+/** Removes one ACTIVE listing that [allowed] accepts; anything else reads as not found. */
+export async function takeDown(listingId: string, allowed: (listing: Listing) => boolean) {
+  await db.runTransaction(async (tx) => {
+    const listing = (await tx.get(listings.doc(listingId))).data() as Listing | undefined;
+    if (!listing || !allowed(listing)) throw new HttpsError("not-found", "Listing not found");
+    if (listing.status !== ListingStatus.ACTIVE) {
+      throw new HttpsError("failed-precondition", "Only live listings can be removed");
+    }
+    const secret = (await tx.get(listingSecrets.doc(listingId))).data();
+    retireListing(tx, listingId, listing, secret);
+  });
+}
+
 /**
  * Genuine-coupon check. A partner brand's live API decides when it has one; otherwise only codes in
  * the SpareCode demo registry that haven't been listed yet are accepted.
@@ -83,15 +143,7 @@ export const createListing = onCall({secrets: [BRAND_API_KEYS]}, async (req) => 
   const description = optionalText(d.description, "Terms", 1000);
   const category = Categories.includes(d.category) ? d.category as string : "Other";
   const code = text(d.code, "Coupon code", 3, 64);
-  const price = Number(d.price);
-  const expiresAt = Number(d.expiresAt);
-  if (!Number.isInteger(price) || price < 1 || price > 100_000) {
-    throw new HttpsError("invalid-argument", "Price must be between ₹1 and ₹1,00,000");
-  }
-  if (!Number.isFinite(expiresAt) || expiresAt > Date.now() + MAX_EXPIRY_MS) {
-    throw new HttpsError("invalid-argument", "Pick a valid future expiry date");
-  }
-  if (expiresAt < Date.now() + MIN_LISTING_EXPIRY_MS) throw new HttpsError("invalid-argument", EXPIRY_MESSAGE);
+  const {price, expiresAt} = listingTerms(d.price, d.expiresAt);
   const proofPath = text(d.proofPath, "Coupon photo", 1, 300);
   if (!proofPath.startsWith(`proofs/${uid}/`)) throw new HttpsError("invalid-argument", "Upload a photo of your coupon");
   if (d.declaration !== true) {
@@ -112,8 +164,6 @@ export const createListing = onCall({secrets: [BRAND_API_KEYS]}, async (req) => 
   const verdict = await genuineCheck(brandId, brand, code);
   if (verdict === "invalid") throw new HttpsError("invalid-argument", FAKE_MESSAGE);
 
-  const listingRef = listings.doc();
-  const hashRef = codeHashes.doc(codeHashId(brandId, code));
   const listing: Listing = {
     sellerId: uid,
     sellerName: official ? brand.name : (userSnap.data()?.name ?? req.auth?.token.name ?? ""),
@@ -123,6 +173,7 @@ export const createListing = onCall({secrets: [BRAND_API_KEYS]}, async (req) => 
     brandColor: brand.color ?? "",
     official,
     verified: verdict === "valid",
+    isTest: false,
     title,
     description,
     category,
@@ -135,36 +186,14 @@ export const createListing = onCall({secrets: [BRAND_API_KEYS]}, async (req) => 
     razorpayOrderId: null,
     createdAt: Timestamp.now(),
   };
-  const demoRef = demoCodes.doc(codeHashId(brandId, code));
-  await db.runTransaction(async (tx) => {
-    const [hash, demo] = await Promise.all([tx.get(hashRef), tx.get(demoRef)]);
-    if (hash.exists) throw new HttpsError("already-exists", "This code has already been listed");
-    // Claim the demo code so it can't be listed twice, even by two sellers at once.
-    if (demo.exists) {
-      if (demo.data()?.used === true) throw new HttpsError("invalid-argument", FAKE_MESSAGE);
-      tx.update(demoRef, {used: true, usedBy: uid, usedAt: FieldValue.serverTimestamp()});
-    }
-    tx.create(listingRef, listing);
-    tx.create(listingSecrets.doc(listingRef.id), {code, sellerId: uid, proofPath});
-    tx.create(hashRef, {listingId: listingRef.id, createdAt: FieldValue.serverTimestamp()});
-  });
-  return {listingId: listingRef.id, verified: listing.verified};
+  const listingId = await saveListing(listing, code, proofPath);
+  return {listingId, verified: listing.verified};
 });
 
 export const removeListing = onCall(async (req) => {
   const uid = requireAuth(req);
   const listingId = text(req.data?.listingId, "listingId", 1, 128);
-  await db.runTransaction(async (tx) => {
-    const ref = listings.doc(listingId);
-    const listing = (await tx.get(ref)).data() as Listing | undefined;
-    if (!listing || listing.sellerId !== uid) throw new HttpsError("not-found", "Listing not found");
-    if (listing.status !== ListingStatus.ACTIVE) {
-      throw new HttpsError("failed-precondition", "Only live listings can be removed");
-    }
-    const secret = (await tx.get(listingSecrets.doc(listingId))).data();
-    tx.update(ref, {status: ListingStatus.REMOVED});
-    if (secret) tx.delete(codeHashes.doc(codeHashId(listing.brandId, secret.code)));
-  });
+  await takeDown(listingId, (listing) => listing.sellerId === uid);
   return {};
 });
 

@@ -80,6 +80,8 @@ export interface Listing {
   brandColor: string;
   official: boolean;
   verified: boolean;
+  /** Demo or QA coupon. The app badges it and admins can purge all of them at once. */
+  isTest: boolean;
   title: string;
   description: string;
   category: string;

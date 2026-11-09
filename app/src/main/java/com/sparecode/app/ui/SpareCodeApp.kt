@@ -49,6 +49,7 @@ import androidx.navigation.navArgument
 import com.sparecode.app.data.LocalAppConfig
 import com.sparecode.app.payments.RazorpayCheckout
 import com.sparecode.app.ui.activity.PurchasesScreen
+import com.sparecode.app.ui.admin.AdminScreen
 import com.sparecode.app.ui.ai.AiSearchScreen
 import com.sparecode.app.ui.activity.SellingScreen
 import com.sparecode.app.ui.auth.AuthScreen
@@ -73,7 +74,7 @@ private val Headerless = setOf(Home, "reels")
 private val Titles = mapOf(
     "ai" to "SpareCode AI", "profile" to "Profile", "purchases" to "My purchases", "selling" to "My listings", "sell" to "Sell a coupon",
     "listing" to "Coupon", "order" to "Your coupon", "brand" to "Brand",
-    "payout" to "UPI payouts", "partner" to "Brand partners",
+    "payout" to "UPI payouts", "partner" to "Brand partners", "admin" to "Admin console",
 )
 
 @Composable
@@ -202,6 +203,7 @@ private fun MainScreen(onSignOut: () -> Unit, vm: MarketViewModel = viewModel())
                     onSell = { nav.navigate("selling") },
                     onPayouts = { nav.navigate("payout") },
                     onBrandPartner = { nav.navigate("partner") },
+                    onAdmin = { nav.navigate("admin") },
                     onSignOut = onSignOut,
                 )
             }
@@ -249,6 +251,9 @@ private fun MainScreen(onSignOut: () -> Unit, vm: MarketViewModel = viewModel())
                 arguments = listOf(navArgument("brandId") { type = NavType.StringType; nullable = true }),
             ) { entry ->
                 PayoutScreen(vm, entry.arguments?.getString("brandId"), onDone = { nav.popBackStack() })
+            }
+            composable("admin") {
+                AdminScreen(vm, onOpenListing = { nav.navigate("listing/$it") })
             }
             composable("partner") {
                 BrandPartnerScreen(

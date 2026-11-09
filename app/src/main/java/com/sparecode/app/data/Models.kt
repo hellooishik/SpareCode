@@ -3,6 +3,7 @@ package com.sparecode.app.data
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.Exclude
+import com.google.firebase.firestore.PropertyName
 import java.util.Date
 
 object ListingStatus {
@@ -45,6 +46,8 @@ data class Listing(
     val brandColor: String = "",
     val official: Boolean = false,
     val verified: Boolean = false,
+    /** Demo or QA coupon, badged "TEST". Named explicitly or Firestore would map the getter to "test". */
+    @get:PropertyName("isTest") val isTest: Boolean = false,
     val title: String = "",
     val description: String = "",
     val category: String = "",
@@ -125,7 +128,19 @@ data class BrandApplication(
     @DocumentId val id: String = "",
     val brandName: String = "",
     val website: String = "",
+    val contactName: String = "",
+    val contactEmail: String = "",
+    val message: String = "",
     val status: String = "PENDING",
+    val createdAt: Timestamp = Timestamp.now(),
+)
+
+/** A buyer's report on an order, stored at disputes/{orderId}. Admins settle it with resolveDispute. */
+data class Dispute(
+    @DocumentId val id: String = "",
+    val orderId: String = "",
+    val reason: String = "",
+    val status: String = "OPEN",
     val createdAt: Timestamp = Timestamp.now(),
 )
 

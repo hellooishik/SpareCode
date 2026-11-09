@@ -203,6 +203,40 @@ class MarketRepository(
         call("deleteAccount")
     }
 
+    // Admin console. Reads need the admin claim (see firestore.rules); callables check it again.
+
+    fun openDisputes(): Flow<List<Dispute>> =
+        db.collection("disputes").whereEqualTo("status", "OPEN").toListFlow<Dispute>()
+            .map { list -> list.sortedBy { it.createdAt } }
+
+    fun pendingApplications(): Flow<List<BrandApplication>> =
+        db.collection("brandApplications").whereEqualTo("status", "PENDING").toListFlow<BrandApplication>()
+            .map { list -> list.sortedBy { it.createdAt } }
+
+    /** Lists a code as an official coupon sold by the brand. Returns the listing id. */
+    suspend fun adminCreateListing(
+        brandId: String, title: String, code: String, price: Long, expiresAt: Date, isTest: Boolean,
+    ): String = call(
+        "adminCreateListing",
+        "brandId" to brandId, "title" to title, "code" to code, "price" to price,
+        "expiresAt" to expiresAt.time, "isTest" to isTest,
+    )["listingId"] as? String ?: ""
+
+    suspend fun adminRemoveListing(id: String) {
+        call("adminRemoveListing", "listingId" to id)
+    }
+
+    /** Returns how many test coupons were taken off sale. */
+    suspend fun adminPurgeTestListings(): Int = (call("adminPurgeTestListings")["removed"] as? Number)?.toInt() ?: 0
+
+    suspend fun resolveDispute(orderId: String, refund: Boolean) {
+        call("resolveDispute", "orderId" to orderId, "refund" to refund)
+    }
+
+    suspend fun reviewBrandApplication(id: String, approve: Boolean) {
+        call("approveBrandApplication", "applicationId" to id, "approve" to approve)
+    }
+
     private suspend fun call(name: String, vararg args: Pair<String, Any?>): Map<*, *> =
         functions.getHttpsCallable(name).call(args.filter { it.second != null }.toMap()).await().data as? Map<*, *>
             ?: emptyMap<String, Any>()

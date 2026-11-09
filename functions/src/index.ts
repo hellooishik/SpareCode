@@ -9,6 +9,7 @@ export {
 export {registerPayoutUpi} from "./payouts";
 export {applyBrandPartner, approveBrandApplication} from "./brands";
 export {deleteAccount} from "./account";
+export {adminCreateListing, adminPurgeTestListings, adminRemoveListing} from "./admin";
 export {aiSearch} from "./ai";
 export {claimGifts, giftOrder} from "./gifts";
 export {releaseExpiredReservations, settleHeldOrders} from "./scheduled";

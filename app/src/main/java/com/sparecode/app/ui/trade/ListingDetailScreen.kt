@@ -59,6 +59,7 @@ import com.sparecode.app.ui.components.BrandLogo
 import com.sparecode.app.ui.components.DashedLine
 import com.sparecode.app.ui.components.InfoCard
 import com.sparecode.app.ui.components.OfficialBadge
+import com.sparecode.app.ui.components.TestBadge
 import com.sparecode.app.ui.components.PrimaryButton
 import com.sparecode.app.ui.components.SecondaryButton
 import com.sparecode.app.ui.components.VerifiedBadge
@@ -116,9 +117,10 @@ fun ListingDetailScreen(vm: MarketViewModel, id: String, onRemoved: () -> Unit, 
                         Text(item.brandName, style = MaterialTheme.typography.titleMedium, color = tint)
                         Spacer(Modifier.height(4.dp))
                         Text(item.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-                        if (item.official || item.verified) {
+                        if (item.official || item.verified || item.isTest) {
                             Spacer(Modifier.height(12.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (item.isTest) TestBadge()
                                 if (item.official) OfficialBadge()
                                 if (item.verified) VerifiedBadge()
                             }

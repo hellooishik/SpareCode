@@ -183,6 +183,10 @@ fun CouponTicket(listing: Listing, onClick: () -> Unit, footer: String? = null) 
                         formatPrice(listing.price), style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f),
                     )
+                    if (listing.isTest) {
+                        TestBadge()
+                        Spacer(Modifier.width(Spacing.xs))
+                    }
                     if (listing.official) OfficialBadge() else if (listing.verified) VerifiedBadge()
                 }
             }
@@ -220,6 +224,11 @@ fun VerifiedBadge() {
 @Composable
 fun OfficialBadge() =
     Pill("Official", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, Icons.Filled.Star)
+
+/** Marks demo and QA coupons, which aren't real offers. */
+@Composable
+fun TestBadge() =
+    Pill("TEST", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
 
 @Composable
 fun PrimaryButton(
@@ -404,12 +413,20 @@ fun MiniCoupon(listing: Listing, onClick: () -> Unit, modifier: Modifier = Modif
                         x += 18f
                     }
                 }
-                if (isNew) {
-                    Text(
-                        "NEW", style = MaterialTheme.typography.labelSmall, color = tint,
-                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                            .clip(CircleShape).background(Color.White).padding(horizontal = 6.dp, vertical = 1.dp),
-                    )
+                Row(Modifier.align(Alignment.TopStart).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    if (isNew) {
+                        Text(
+                            "NEW", style = MaterialTheme.typography.labelSmall, color = tint,
+                            modifier = Modifier.clip(CircleShape).background(Color.White).padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                    if (listing.isTest) {
+                        Text(
+                            "TEST", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.errorContainer)
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
                 }
                 if (listing.official || listing.verified) {
                     Box(

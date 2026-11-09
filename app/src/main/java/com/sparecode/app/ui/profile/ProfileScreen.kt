@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBox
 import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
@@ -90,8 +91,10 @@ fun ProfileScreen(
     onSell: () -> Unit,
     onPayouts: () -> Unit,
     onBrandPartner: () -> Unit,
+    onAdmin: () -> Unit,
     onSignOut: () -> Unit,
 ) {
+    val isAdmin by vm.isAdmin.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(vm::updateAvatar) }
@@ -173,6 +176,10 @@ fun ProfileScreen(
                 if (isPartner) "Manage official vouchers" else "Sell official vouchers for your brand",
                 onClick = onBrandPartner,
             )
+            if (isAdmin) {
+                Divider()
+                Item(Icons.Filled.Build, "Admin console", "Add coupons, settle disputes, review brands", onClick = onAdmin)
+            }
         }
 
         SectionTitle("Help and legal", Modifier.enterUp(4))

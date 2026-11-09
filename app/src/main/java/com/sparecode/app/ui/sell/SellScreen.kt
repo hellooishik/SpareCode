@@ -502,7 +502,7 @@ private fun PayStep(vm: MarketViewModel, brand: Brand?, onListNow: (String?) -> 
 }
 
 @Composable
-private fun PickerRow(onClick: () -> Unit, leading: @Composable () -> Unit, title: String, subtitle: String?) {
+internal fun PickerRow(onClick: () -> Unit, leading: @Composable () -> Unit, title: String, subtitle: String?) {
     Surface(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
@@ -521,7 +521,7 @@ private fun PickerRow(onClick: () -> Unit, leading: @Composable () -> Unit, titl
 }
 
 @Composable
-private fun BrandPicker(brands: List<Brand>, onPick: (Brand) -> Unit) {
+internal fun BrandPicker(brands: List<Brand>, onPick: (Brand) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val shown = brands.filter { it.name.contains(query.trim(), ignoreCase = true) }
     Column(Modifier.padding(horizontal = 20.dp)) {
